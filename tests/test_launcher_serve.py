@@ -87,6 +87,28 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(os.listdir(dst), [])
 
 
+class LogTests(unittest.TestCase):
+    def test_every_said_line_is_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = os.path.join(tmp, "launcher.json")
+            Path(settings).write_text("{}", encoding="utf-8")
+            old = serve.core.logs_dir
+            serve.core.logs_dir = lambda: os.path.join(tmp, "logs")
+            launcher = None
+            try:
+                launcher = serve.Launcher(settings_path=settings, can_run=False)
+                launcher.say("one", "two\nthree")
+                state = launcher.state()
+                text = Path(state["log_file"]).read_text(encoding="utf-8")
+                self.assertIn("The launcher is ready.", text)
+                self.assertIn("one\ntwo\nthree\n", text)
+                self.assertEqual(state["log"], ["The launcher is ready.", "one", "two\nthree"])
+            finally:
+                if launcher is not None:
+                    launcher.close()
+                serve.core.logs_dir = old
+
+
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -96,6 +118,8 @@ class ServerTests(unittest.TestCase):
         settings = os.path.join(cls.tmp.name, "launcher.json")
         Path(settings).write_text(json.dumps({"data_dir": cls.tmp.name, "mods_dir": cls.tmp.name,
                                               "background": cls.picture}), encoding="utf-8")
+        cls.old_logs_dir = serve.core.logs_dir
+        serve.core.logs_dir = lambda: os.path.join(cls.tmp.name, "logs")
         cls.launcher = serve.Launcher(settings_path=settings, can_run=False)
         cls.token = "t" * 32
         handler = type("Handler", (serve.Handler,), {"launcher": cls.launcher, "token": cls.token})
@@ -106,6 +130,8 @@ class ServerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        cls.launcher.close()
+        serve.core.logs_dir = cls.old_logs_dir
         cls.tmp.cleanup()
 
     def ask(self, method, path, headers=None, body=None):
@@ -129,6 +155,7 @@ class ServerTests(unittest.TestCase):
         state = json.loads(data)
         self.assertEqual(state["background"], self.picture)
         self.assertEqual(state["hero"]["kind"], "picture")
+        self.assertTrue(state["log_file"].startswith(os.path.join(self.tmp.name, "logs")))
 
     def test_other_hosts_and_pages_are_refused(self):
         token = {"X-Leonida-Token": self.token}

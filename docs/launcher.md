@@ -82,6 +82,9 @@ tools print the command they would run. `Launcher.bat` still opens the Tkinter w
 - Who may ask: a request must name this machine in Host and carry the token written into the page for that run (a
   header for `/api`, a cookie for pictures and the event stream). Mods, saves and captures are named by folder, name
   or index, never by path.
+- The HTML launcher writes its own log at every start: a timestamped `launcher-*.log` in `logs` under the launcher's
+  data folder (`%LOCALAPPDATA%\Leonida` on Windows). Every line shown in the Log drawer is appended there as it comes;
+  the Logs button opens that folder. No log is written into the repository.
 - The picture behind PLAY: the one chosen in Settings, else the newest `background.webp`, `.png` or `.jpg` in the
   launcher's settings folder (`%APPDATA%\Leonida`), else the newest capture, else art the page draws. When there is
   none, the server fetches the game's key art from rockstargames.com once and keeps it there as `background.jpg` (or

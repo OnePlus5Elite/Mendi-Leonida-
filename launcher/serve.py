@@ -178,11 +178,51 @@ class Launcher:
         self.kind = ""
         self.job_state = "Ready"
         self.log: collections.deque = collections.deque(["The launcher is ready."], maxlen=2000)
+        self.log_file = ""
+        self._log_handle = None
         self.listeners: list[queue.Queue] = []
         self.capture_paths: list[str] = []
         self.version = repo_version(repo)
         self.package = package_version(repo)
         self.last_seen = time.monotonic()
+        self._open_log()
+
+    def _open_log(self) -> None:
+        try:
+            folder = core.logs_dir()
+            os.makedirs(folder, exist_ok=True)
+            name = "launcher-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4) + ".log"
+            path = os.path.join(folder, name)
+            self._log_handle = open(path, "x", encoding="utf-8", errors="replace", newline="\n")
+            self.log_file = path
+        except OSError:
+            self._log_handle = None
+            self.log_file = ""
+            return
+        self._write_log(f"Launcher started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+        self._write_log(f"Leonida {self.version}, package {self.package}")
+        self._write_log("The launcher is ready.")
+
+    def _write_log(self, *lines: str) -> None:
+        if self._log_handle is None:
+            return
+        try:
+            for line in lines:
+                self._log_handle.write(line.replace("\r\n", "\n").replace("\r", "\n") + "\n")
+            self._log_handle.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        self._write_log("Launcher stopped.")
+        with self.lock:
+            handle = self._log_handle
+            self._log_handle = None
+        if handle is not None:
+            try:
+                handle.close()
+            except (OSError, ValueError):
+                pass
 
     # ---- what the page shows
 
@@ -278,6 +318,7 @@ class Launcher:
             self.capture_paths = [path for _stamp, path in shots]
             job = {"running": self.running(), "state": self.job_state, "kind": self.kind}
             log = list(self.log) if with_log else []
+            log_file = self.log_file
         captures = [{"name": os.path.basename(path), "time": stamp, "url": f"/media/capture/{i}?v={int(stamp)}"}
                     for i, (stamp, path) in enumerate(shots)]
         return {
@@ -288,7 +329,7 @@ class Launcher:
                      for m in mods],
             "mod_errors": errors, "mods_dir": mods_dir, "saves": self.saves(settings), "captures": captures,
             "hero": self.hero(settings, captures), "background": self.background(settings),
-            "job": job, "log": log,
+            "job": job, "log": log, "log_file": log_file,
         }
 
     # ---- the stream of output and state
@@ -315,6 +356,7 @@ class Launcher:
                 pass    # a page that stopped reading; it gets the whole state when it asks again
 
     def say(self, *lines: str) -> None:
+        self._write_log(*lines)
         with self.lock:
             self.log.extend(lines)
         self._send("log", list(lines))
@@ -759,7 +801,9 @@ def main() -> int:
                 break       # the window was closed; a game started here is waited for, never ended
     except KeyboardInterrupt:
         pass
-    server.shutdown()
+    finally:
+        server.shutdown()
+        launcher.close()
     return 0
 
 

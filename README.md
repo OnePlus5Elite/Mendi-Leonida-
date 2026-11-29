@@ -66,6 +66,8 @@ Discord: https://discord.gg/ETf4qj5acN · Telegram: https://t.me/mandyport
 
 On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of that morning about 10.
 
+**Optimization for now targets only CPU i5-12400F, GPU RTX 4060 Ti 8 GB and 32 GB RAM.** Other configurations are not tuned yet.
+
 ## Playing it
 
 ### What you need
@@ -232,6 +234,7 @@ files, extracted assets, generated shaders or logs that quote them to issues or 
 - NVIDIA's DLSS and Streamline files are fetched from NVIDIA's own repositories by `d3d12\Get-NVIDIA-DLSS.cmd`, under
   NVIDIA's licences; this repository does not carry them.
 - Logo: ["Grand Theft Auto VI" icon by SlyDevil](https://www.steamgriddb.com/icon/122618) on SteamGridDB.
+- [@WARZONE777](https://github.com/WARZONE777) and OpenCode (AI assistant): contributors to this fork and its Windows build and release.
 
 Grand Theft Auto and all related names are trademarks of their owners. This project is not affiliated with or
 endorsed by them.
