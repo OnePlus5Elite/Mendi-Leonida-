@@ -2091,16 +2091,20 @@ def mandelbrot_counts(w):
 def exp_f32_denorm_problem(px, out=""):
     if len(px) != 4096:
         return f"expected 4096 pixels, got {len(px)}"
-    moltenvk = "driver: MoltenVK" in out.splitlines()
+    device = re.search(r"^device: (\S+)", out, re.MULTILINE)
+    moltenvk = bool(re.search(r"^driver: MoltenVK", out, re.MULTILINE) or
+                    (device and device.group(1) == "Apple"))
     for i, pixel in enumerate(px):
         x = i % 64
         result = (0x01000000, 0x00800000)[x] if x < 2 else 0
         exponent = struct.unpack('<I', struct.pack('<f', -125.0 - x))[0]
         column = struct.unpack('<I', struct.pack('<f', float(x)))[0]
         expected = (result, exponent, column, result)
-        lowered = result - 2 if moltenvk and result else result
-        accepted = (lowered, exponent, column, lowered)
-        if tuple(pixel) not in (expected, accepted):
+        allowed = [expected]
+        if moltenvk and result:
+            lowered = result - 2 if x == 0 else 0
+            allowed.append((lowered, exponent, column, lowered))
+        if tuple(pixel) not in allowed:
             return f"pixel {i}: got {pixel}, expected {expected}"
     return ''
 

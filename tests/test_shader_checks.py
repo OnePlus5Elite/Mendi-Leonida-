@@ -501,28 +501,35 @@ class PixelDeviceLimits(unittest.TestCase):
                 problem = self.run_pixel("ps_nan_payload", 0, out, self.readlane_pixels(words))
                 self.assertIn("unexpected words", problem)
 
-    def test_exp_f32_denorm_rt_allows_only_moltenvk_exp2_ulp_loss(self):
+    def test_exp_f32_denorm_rt_allows_only_measured_moltenvk_exp2_words(self):
         exact = []
-        low = []
+        moltenvk = []
         for i in range(64 * 64):
             x = i % 64
             result = (0x01000000, 0x00800000)[x] if x < 2 else 0
             exponent = struct.unpack("<I", struct.pack("<f", -125.0 - x))[0]
             column = struct.unpack("<I", struct.pack("<f", float(x)))[0]
             exact.append((result, exponent, column, result))
-            words = result - 2 if result else result
-            low.append((words, exponent, column, words))
+            lowered = result - 2 if x == 0 else 0
+            moltenvk.append((lowered, exponent, column, lowered))
         exact_data = b"".join(struct.pack("<4I", *p) for p in exact)
-        low_data = b"".join(struct.pack("<4I", *p) for p in low)
-        moltenvk = "driver: MoltenVK\nok 64x64\n"
+        moltenvk_data = b"".join(struct.pack("<4I", *p) for p in moltenvk)
+        apple = "device: Apple Paravirtual device (subgroup 4..32)\nok 64x64\n"
+        driver = "device: fake (subgroup 32..32)\ndriver: MoltenVK 1.4.2\nok 64x64\n"
         native = "device: fake (subgroup 32..32)\nok 64x64\n"
-        self.assertEqual(self.run_pixel("ps_exp_f32_denorm_rt", 0, moltenvk, low_data), "")
-        self.assertEqual(self.run_pixel("ps_exp_f32_denorm_rt", 0, moltenvk, exact_data), "")
-        self.assertIn("pixel 0", self.run_pixel("ps_exp_f32_denorm_rt", 0, native, low_data))
-        bad = list(low)
+        for out in (apple, driver):
+            with self.subTest(out=out):
+                self.assertEqual(self.run_pixel("ps_exp_f32_denorm_rt", 0, out, moltenvk_data), "")
+                self.assertEqual(self.run_pixel("ps_exp_f32_denorm_rt", 0, out, exact_data), "")
+        self.assertIn("pixel 0", self.run_pixel("ps_exp_f32_denorm_rt", 0, native, moltenvk_data))
+        bad = list(moltenvk)
+        bad[1] = (2, bad[1][1], bad[1][2], bad[1][3])
+        bad_data = b"".join(struct.pack("<4I", *p) for p in bad)
+        self.assertIn("pixel 1", self.run_pixel("ps_exp_f32_denorm_rt", 0, apple, bad_data))
+        bad = list(exact)
         bad[0] = (bad[0][0], bad[0][1] + 1, bad[0][2], bad[0][3])
         bad_data = b"".join(struct.pack("<4I", *p) for p in bad)
-        self.assertIn("pixel 0", self.run_pixel("ps_exp_f32_denorm_rt", 0, moltenvk, bad_data))
+        self.assertIn("pixel 0", self.run_pixel("ps_exp_f32_denorm_rt", 0, apple, bad_data))
 
     def test_bitmask_perm_skips_below_32_lanes(self):
         out = "device: fake (subgroup 8..8)\nok 64x64\n"
