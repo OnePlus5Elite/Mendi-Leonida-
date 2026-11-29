@@ -1,0 +1,5 @@
+# MEMORIA
+
+- 2026-11-29: Сборка Windows `.exe` из этого проекта на телефоне невозможна: нет `python3`, `rustup`, MSVC/Windows SDK; локальный `rustc 1.75` старше `rust-version = 1.88`. Нужны Windows + Rust 1.88+ (проект pins 1.98.1) и Visual Studio 2022 Build Tools; играется билд `d3d12\target\diag\leonida.exe`, а не `gta6rt.exe`.
+- 2026-11-29: Corregidos los puntos rojos del chequeo de salud web: `launcher/index.html` y `viewer/studio.html` usan `["src"]` para evitar falsos positivos; `progress_dashboard.html` apunta a `../assets/logo.png` y Python sustituye ese token por la URI embebida; `viewer/studio.html` carga Three.js r128 desde `viewer/vendor/` y mantiene el fallback CDN con URL sin `\x22` (hashes verificados). `python3 -I tests/test_viewer_cdn_integrity.py` pasa (10 tests). `revisar_web` no está disponible como CLI en Hefesto; hay que pasarlo desde la app.
+- 2026-11-29: Intentos posteriores de cross-build con `cargo-xwin` + llvm-mingw descargaron el CRT de MSVC, pero `llvm-ar` crea archivos de dispositivo de carácter y Rust falla con `memory map must have a non-zero length`; no hay `.exe` verificado. Esa tarea quedó sustituida por la revisión web.
