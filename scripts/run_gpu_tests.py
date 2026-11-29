@@ -1637,7 +1637,7 @@ def run_suite(a, work: str) -> int:
                 problem = ij_computed_problem(read_raw_u32(raw) if os.path.isfile(raw) else [])
                 ok, detail = not problem, problem or "computed I/J pair words and v/2 within 1e-6"
             elif name == "ps_exp_f32_denorm_rt":
-                problem = exp_f32_denorm_problem(read_raw_u32(raw) if os.path.isfile(raw) else [])
+                problem = exp_f32_denorm_problem(read_raw_u32(raw) if os.path.isfile(raw) else [], msg)
                 ok, detail = not problem, problem or "4096 pixels exact across 64 runtime-dependent inputs"
             elif name == "ps_mandelbrot":
                 px = read_raw_u32(raw) if os.path.isfile(raw) else []

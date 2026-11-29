@@ -45,6 +45,26 @@ def bits_f32(w: int) -> float:
     return struct.unpack("<f", struct.pack("<I", w & 0xFFFFFFFF))[0]
 
 
+def f16_rtz(x: float) -> float:
+    w = f32_bits(x)
+    sign = (w >> 16) & 0x8000
+    exp = (w >> 23) & 0xFF
+    mant = w & 0x7FFFFF
+    if exp == 0xFF:
+        bits = sign | 0x7C00 | (mant >> 13)
+    else:
+        e = exp - 127
+        if e >= 16:
+            bits = sign | 0x7BFF
+        elif e >= -14:
+            bits = sign | ((e + 15) << 10) | (mant >> 13)
+        elif e >= -24:
+            bits = sign | ((0x800000 | mant) >> (-e - 1))
+        else:
+            bits = sign
+    return struct.unpack("<e", struct.pack("<H", bits))[0]
+
+
 def pack_f16_pair(lo: float, hi: float) -> int:
     return struct.unpack("<I", struct.pack("<ee", lo, hi))[0]
 
@@ -244,7 +264,7 @@ class ComputedIJDerivativeFallbackTests(unittest.TestCase):
             # On 64x64 (|alpha| + |beta| <= 32 px), 1.5 narrows to exact f16 (0 ulp); see 2048px test below for wide drift.
             self.assertEqual(got[2], float(struct.unpack("<e", struct.pack("<e", ref_lo))[0]))
             self.assertEqual(got[2], want_f16_lo)
-            self.assertEqual(got[3], float(struct.unpack("<e", struct.pack("<e", ref_hi))[0]))
+            self.assertEqual(got[3], f16_rtz(ref_hi))
             self.assertLessEqual(abs(got[3] - float(struct.unpack("<e", struct.pack("<e", want_f16_hi))[0])), 2**-10)
 
     def test_j_written_between_ops_and_non_v0_v1_registers(self):
@@ -376,10 +396,10 @@ class ComputedIJDerivativeFallbackTests(unittest.TestCase):
         quad1, _ = perspective_quad_inputs(spv_one, self.VERTS_PERSP, {1: self.ATTR1_WORDS})
         outs0 = run_quad(spv_zero, lambda lane: quad0[lane])
         outs1 = run_quad(spv_one, lambda lane: quad1[lane])
-        # LO_HALVES = (1.5, 3.5, 5.5) at (0.25, 0.5) -> 1.5 + 0.25*2.0 + 0.5*4.0 = 4.0 (f16 0x4400).
+        # LO_HALVES = (1.5, 3.5, 5.5) at (0.25, 0.5) -> 4.0 analytically; computed f32 narrows with RTZ to 0x43ff.
         for lane in range(4):
             self.assertEqual(outs0[lane]["%out_mrt0"], outs1[lane]["%out_mrt0"])
-            self.assertEqual(outs0[lane]["%out_mrt0"][0] & 0xFFFF, 0x4400)
+            self.assertEqual(outs0[lane]["%out_mrt0"][0] & 0xFFFF, 0x43ff)
 
     def test_1080p_perspective_precision_subpixel_vs_full_viewport_jump(self):
         """At 1920x1080 with perspective W = (1.0, 2.5, 4.0), sub-pixel barycentric shifts stay within ~5e-6, while

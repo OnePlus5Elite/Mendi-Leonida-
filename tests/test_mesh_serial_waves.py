@@ -131,10 +131,10 @@ def test_serial_mesh_compute_module(make_shader, name):
     # As many slot stores per pass as the module without passes has in all.
     _, plain, _ = _translate(make_shader, name, False, compute=True)
     plain_main = plain[plain.index("%main = OpFunction"):]
-    stores = len(re.findall(r"%mp\d+ = OpConvertUToPtr %_ptr_PSB_uint", plain_main))   # the slot's
+    stores = len(re.findall(r"OpStore %mp\d+ ", plain_main))
     assert stores
     for w in (0, 1):
-        assert len(re.findall(rf"%mp\d+_w{w} = OpConvertUToPtr %_ptr_PSB_uint", main)) == stores
+        assert len(re.findall(rf"OpStore %mp\d+_w{w} ", main)) == stores
 
 
 @requires_tools
