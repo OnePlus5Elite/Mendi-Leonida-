@@ -1,0 +1,61 @@
+name: Release EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach the Windows executable to"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-exe-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-attach:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Build the Windows release executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --locked --manifest-path d3d12/Cargo.toml --bin leonida --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item d3d12/target/x86_64-pc-windows-msvc/release/leonida.exe release/leonida-x86_64.exe -Force
+          $hash = (Get-FileHash release/leonida-x86_64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  leonida-x86_64.exe" | Set-Content -Path release/leonida-x86_64.exe.sha256 -Encoding utf8 -NoNewline
+
+      - name: Attach the executable to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release view $TAG 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $TAG release/leonida-x86_64.exe release/leonida-x86_64.exe.sha256 --clobber
+            exit 0
+          }
+          $notes = @(
+            "AI-assisted Windows runtime build for $TAG.",
+            "",
+            "Asset: leonida-x86_64.exe; SHA-256 is in leonida-x86_64.exe.sha256.",
+            "Built with cargo build --release --locked --manifest-path d3d12/Cargo.toml --bin leonida --target x86_64-pc-windows-msvc on windows-latest."
+          ) -join "`n"
+          gh release create $TAG release/leonida-x86_64.exe release/leonida-x86_64.exe.sha256 --verify-tag --title "Windows runtime - $TAG" --notes $notes
