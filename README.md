@@ -86,9 +86,8 @@ at a time and keep their caches separate.
 
 The easy pack already contains the main `.exe`, the XEN folder and Microsoft's D3D12 Agility SDK 1.620.2.
 The source folder [`easy-launch/`](easy-launch/README.md) has the same scripts for a repository checkout.
-The prebuilt main `.exe` in `v0.3.2` was built before the Agility SDK exports were added to the source, so on
-Windows 10 it can still use the older SM6.5 runtime; use the XEN variant or **Force SM6.6 report** there, or build
-the current source to get a main `.exe` that uses the included SDK automatically.
+The prebuilt main `.exe` in `v0.3.2` exports `D3D12SDKVersion` and `D3D12SDKPath` and delay-loads `d3d12.dll`,
+so on Windows 10 it uses the SDK in `D3D12\` automatically.
 
 For XEN, keep `D3D12\`, `fidelityfx\` and `presets\` next to `RAZDA4A_XEN.exe`: do not start the game's `.exe` directly.
 In-game, **F2** toggles mouse-look and **F3** toggles the FPS overlay. The archive's `README.ru.md` and `docs/ru/`
