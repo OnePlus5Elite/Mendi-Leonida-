@@ -106,13 +106,14 @@ game starts (longer the first time, seconds after). The caches and your saves ar
 
 1. Download `leonida-x86_64.exe`, `leonida-x86_64.exe.sha256` and `Mendi-Leonida-v0.3.2-source.zip` from the
    [v0.3.2 release](https://github.com/OnePlus5Elite/Mendi-Leonida-/releases/tag/v0.3.2).
-2. Extract the source ZIP to a folder, for example `C:\Leonida`. Create `d3d12\target\release\` in it and copy the
-   downloaded exe there as `leonida.exe`. The start script and the launcher look for that exact path; otherwise
-   they try to build the runtime from source instead.
+2. Extract the source ZIP to a folder, for example `C:\Leonida`, and put the downloaded `leonida-x86_64.exe`
+   next to **`Play.bat`**. Double-click `Play.bat`: it copies the exe to `d3d12\target\release\leonida.exe` and
+   opens the launcher. You can also drag your game folder onto `Play.bat` to start the game immediately without
+   the launcher.
 3. To check the download, run `Get-FileHash leonida-x86_64.exe -Algorithm SHA256` in PowerShell and compare it with
    the `.sha256` file.
-4. On Windows 10, run `d3d12\Get-D3D12.cmd` once (or use **Force SM6.6 report** in the launcher). Double-click
-   `Launcher.bat` and press PLAY, or run:
+4. On Windows 10, run `d3d12\Get-D3D12.cmd` once (or use **Force SM6.6 report** in the launcher). Then press PLAY in
+   the launcher opened by `Play.bat`. To start from a terminal instead:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\play-d3d12.ps1 -Game "D:\path\to\your\package"
