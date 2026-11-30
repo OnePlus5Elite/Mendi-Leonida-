@@ -59,7 +59,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check pyinstaller==6.15.0
       - name: Build the one-file exe
         shell: pwsh
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Leonida-$env:TAG-onefile" --add-data "$env:STAGE_PATH;." tools/leonida_onefile.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Leonida-$env:TAG-onefile" --paths tools --hidden-import leonida_launcher --hidden-import json --hidden-import tkinter --hidden-import tkinter.filedialog --hidden-import tkinter.messagebox --hidden-import tkinter.simpledialog --add-data "$env:STAGE_PATH;." tools/leonida_onefile.py
       - name: Upload only the one-file exe
         shell: pwsh
         run: |
