@@ -64,7 +64,7 @@ better fault diagnostics on current `main`:
 | `LEONIDA_COMPUTE_WARMUP_MAX_BYTES=8388608`, `LEONIDA_COMPUTE_WARMUP_LIVE_MAX_BYTES=131072` | `8388608` / unset | Bounds speculative warm-up module size and holds back large warm-ups while the title is actively submitting so warm-ups do not starve live frames. |
 | `LEONIDA_HEAVY_PIPELINE_CACHE_MS=0` | `0` | Keeps pipeline-cache lookups active for heavy modules instead of bypassing the cache after a threshold. |
 | `LEONIDA_STARTUP_CACHE_CHECKPOINTS=1` | unset | Periodically saves pipeline-cache session checkpoints during boot so progress is preserved if a run stops early. |
-| `LEONIDA_ARENA_MB=4095`, `LEONIDA_TITLE_WINDOWS_MB=4096`, `LEONIDA_GEOMETRY_MB=6144` | smaller defaults | Room for the title's buffers in the world on 16-24 GB GPUs (reduce on 8 GB cards; with sparse binding the arena size is address range and memory is bound on demand). |
+| `LEONIDA_TITLE_MEMORY_MB=16384`, `LEONIDA_ARENA_MB=2048`, `LEONIDA_TITLE_WINDOWS_MB=2048`, `LEONIDA_GEOMETRY_MB=3072`, `LEONIDA_GEOMETRY_HOST=1`, `LEONIDA_TEXTURE_BUDGET_MB=2048` | smaller defaults | The measured low-memory profile: the title's limit never exceeds 16 GB of RAM and the runtime's pools stay inside an 8 GB VRAM budget. The arena is address range; memory is bound on demand. |
 | `LEONIDA_KEYBOARD_PAD=always`, `LEONIDA_RUMBLE=0` | unset / on | Exposes the keyboard as player 1 when no gamepad is attached and disables rumble/haptics overhead. |
 | `LEONIDA_DEVICE_FAULT=1`, `LEONIDA_DEVICE_MARKERS=1` | unset | Enables device-loss/stall reports and (on AMD / `VK_AMD_buffer_marker`) per-draw/dispatch GPU markers to pinpoint hangs. |
 | `LEONIDA_TITLE_HUD=1` or `LEONIDA_DEV_OVERLAY=1` | unset | Live frame rate, frame time, submission phases, pipeline-compile counts and VRAM/RAM usage on screen. |
@@ -102,7 +102,7 @@ reasons behind each step: [linux_proton.md](linux_proton.md#amd-on-linux-what-go
   | `LEONIDA_RT_AS=off`, `LEONIDA_SKIP_COMPUTE=<list>` | the large ray-tracing programs, left out at play as in our longest runs ([above](#settings-every-platform-needs)) |
   | `LEONIDA_TITLE_WATCHDOG=0`, `LEONIDA_TITLE_WATCHDOG_KICK=<trap RVA>,<kick RVA>` | the title's hang watchdog ([above](#settings-every-platform-needs)) |
   | `LEONIDA_DEVICE_TYPE=6`, `LEONIDA_MAP_READBACK=1`, `LEONIDA_FRAME_PACING=1`, `LEONIDA_PRESENT_NO_TEAR=1` | taken over from the NVIDIA report below; their effect on AMD was not measured one by one |
-  | `LEONIDA_ARENA_MB=4095`, `LEONIDA_TITLE_WINDOWS_MB=4096`, `LEONIDA_GEOMETRY_MB=6144` | room for the title's buffers in the world |
+  | `LEONIDA_TITLE_MEMORY_MB=16384`, `LEONIDA_ARENA_MB=2048`, `LEONIDA_TITLE_WINDOWS_MB=2048`, `LEONIDA_GEOMETRY_MB=3072`, `LEONIDA_GEOMETRY_HOST=1`, `LEONIDA_TEXTURE_BUDGET_MB=2048` | the 16 GB RAM / 8 GB VRAM profile |
   | `LEONIDA_SHADOW_ALIAS_MS=5000`, `LEONIDA_CONSOLE_FIX_US=0` | carried from earlier boot runs; their effect here was not measured one by one |
   | `LEONIDA_DEVICE_FAULT=1`, `LEONIDA_DEVICE_MARKERS=1` | device-loss/stall report plus `VK_AMD_buffer_marker` draw/dispatch attribution if the GPU hangs |
   | `LEONIDA_GPU_LATENCY=1`, `LEONIDA_MEM_PROBE=30`, `LEONIDA_TITLE_HUD=1`, `LEONIDA_DEV_OVERLAY=1` | optional live telemetry and overlays |

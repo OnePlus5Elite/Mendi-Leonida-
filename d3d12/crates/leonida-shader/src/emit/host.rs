@@ -13,6 +13,10 @@ use super::HostShader;
 use super::container::SigElement;
 use crate::dxbc::{Container, FourCC};
 
+fn force_sm66() -> bool {
+    std::env::var_os("LEONIDA_FORCE_SM66").is_some_and(|v| v == "1")
+}
+
 pub struct Host {
     pub device: ID3D12Device,
 }
@@ -113,6 +117,9 @@ impl Host {
                     size_of_val(&sm) as u32,
                 )
                 .map_err(err)?;
+            if force_sm66() {
+                sm.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+            }
             if sm.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0 {
                 return Err(format!(
                     "the device supports SM {:#x} only",

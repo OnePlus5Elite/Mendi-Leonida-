@@ -18,6 +18,10 @@ use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObj
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
 
+fn force_sm66() -> bool {
+    std::env::var_os("LEONIDA_FORCE_SM66").is_some_and(|v| v == "1")
+}
+
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
 pub(crate) fn pc_state(state: u32) -> u32 {
@@ -207,6 +211,9 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     (now >> 32).saturating_sub(moment >> 32) >= frames && tenths * 100 >= ms
 }
 
+pub(crate) const HOST_RAM_BUDGET_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub(crate) const VIDEO_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
 /// Available physical RAM on the host in bytes, from `GlobalMemoryStatusEx`.
 pub(crate) fn available_physical_ram() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -215,7 +222,7 @@ pub(crate) fn available_physical_ram() -> Option<u64> {
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     // SAFETY: a sized structure.
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-    ok.then_some(m.ullAvailPhys)
+    ok.then_some(m.ullAvailPhys.min(HOST_RAM_BUDGET_BYTES))
 }
 
 /// How long host copies of textures the title fills must have been idle to
@@ -5625,6 +5632,9 @@ impl Host {
                         )
                         .is_ok()
             };
+            if force_sm66() {
+                model.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+            }
             let mesh = ok
                 && options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED
                 && model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0;

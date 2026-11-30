@@ -37,6 +37,7 @@
 #include <XTaskQueue.h>
 
 #include "console_identity.h"
+#include "../src/memory_figures.h"
 #include "file_system.h"
 #include "shims.h"
 
@@ -712,9 +713,8 @@ HRESULT __stdcall XSystemGetConsoleId(size_t size, char* out, size_t* used) {
     return S_OK;
 }
 
-// uint64_t XSystemGetAppMemoryUsageLimit(). Reports total physical RAM (or 12 GB fallback for Series X),
-// optionally overridden by LEONIDA_TITLE_MEMORY_MB (clamped to 2048..65536 MiB) so constrained hosts can prevent
-// the title from sizing pools above what the machine can hold.
+// uint64_t XSystemGetAppMemoryUsageLimit(). Reports at most 16 GiB of physical RAM (or a 12 GB fallback for
+// Series X), optionally overridden by LEONIDA_TITLE_MEMORY_MB (clamped to 2048..16384 MiB).
 uint64_t __stdcall XSystemGetAppMemoryUsageLimit() {
     char env[32]{};
     const DWORD n = GetEnvironmentVariableA("LEONIDA_TITLE_MEMORY_MB", env, sizeof(env));
@@ -724,12 +724,12 @@ uint64_t __stdcall XSystemGetAppMemoryUsageLimit() {
         unsigned long long mib = std::strtoull(env, &end, 10);
         if (errno == 0 && end != env && *end == '\0' && mib > 0) {
             if (mib < 2048ULL) mib = 2048ULL;
-            if (mib > 65536ULL) mib = 65536ULL;
+            if (mib > leonida::kRamBudgetMiB) mib = leonida::kRamBudgetMiB;
             return static_cast<uint64_t>(mib) * 1024ULL * 1024ULL;
         }
     }
     MEMORYSTATUSEX ms{sizeof(ms)};
-    if (GlobalMemoryStatusEx(&ms)) return ms.ullTotalPhys;
+    if (GlobalMemoryStatusEx(&ms)) return (std::min)(uint64_t(ms.ullTotalPhys), leonida::kRamBudgetBytes);
     return 12ULL * 1024 * 1024 * 1024;
 }
 

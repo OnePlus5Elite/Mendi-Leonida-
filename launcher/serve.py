@@ -273,6 +273,9 @@ class Launcher:
         data = core.data_root(settings)
         rows.append({"id": "data", "state": "ok", "title": "Data folder",
                      "detail": data if os.path.isdir(data) else data + " (made at the first start)"})
+        progress = core.progress_dir(settings)
+        rows.append({"id": "saves", "state": "ok", "title": "Progress folder",
+                     "detail": progress if os.path.isdir(progress) else progress + " (made at the first start)"})
         if core.WINDOWS:
             runtime = os.path.join(self.repo, "d3d12", "target", "diag", "leonida.exe")
             built = {"id": "runtime", "state": "ok", "title": "Runtime", "detail": "leonida.exe is built"}
@@ -296,7 +299,7 @@ class Launcher:
 
     def saves(self, settings: dict) -> dict:
         saves = core._saves_module()
-        root = saves.saves_root(core.data_root(settings))
+        root = saves.saves_root(core.progress_dir(settings))
         try:
             found = saves.scan(root)
         except OSError as err:
@@ -443,9 +446,9 @@ class Launcher:
 
     def folder_of(self, what: str) -> str | None:
         settings = self.settings()
-        data = core.data_root(settings)
+        progress = core.progress_dir(settings)
         return {"logs": core.logs_dir(), "captures": core.captures_dir(), "mods": self.mods_dir(settings),
-                "backups": core._saves_module().backups_dir(data)}.get(what)
+                "saves": progress, "backups": core._saves_module().backups_dir(progress)}.get(what)
 
     def open_folder(self, what: str) -> str:
         path = self.folder_of(what)
@@ -478,15 +481,15 @@ class Launcher:
             return "That is not something the Saves page does."
         if core.game_running():
             return "The game is running: close it first, so a save is not copied half written."
-        data = core.data_root(self.settings())
-        root = saves.saves_root(data)
+        progress = core.progress_dir(self.settings())
+        root = saves.saves_root(progress)
         try:
             chosen = None
             if action == "backup":
                 chosen = [c for c in saves.scan(root) if (c.name or c.folder) == name]
                 if not chosen:
                     return "That save is not there any more."
-            path = saves.backup(root, saves.backups_dir(data), chosen)
+            path = saves.backup(root, saves.backups_dir(progress), chosen)
         except (OSError, saves.SaveError) as err:
             return str(err)
         return f"Backed up to {path}"
@@ -494,7 +497,7 @@ class Launcher:
     def browse(self, key: object) -> tuple[str, str]:
         """A folder picker for one of the folder settings, or a file picker for the background picture.
         Returns (message, chosen path)."""
-        if key not in ("game_dir", "data_dir", "mods_dir", "background"):
+        if key not in ("game_dir", "data_dir", "saves_dir", "mods_dir", "background"):
             return "That is not a folder setting.", ""
         if not self.can_run:
             return "Preview: the picker opens when the launcher is started from Launcher.bat.", ""

@@ -76,6 +76,7 @@ param(
     [switch]$Capture,
     [hashtable]$More = @{},
     [uint32]$WindowsBarMB,
+    [switch]$ForceSM66,
     [switch]$DryRun
 )
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -117,11 +118,14 @@ if (-not $DryRun -and -not (Test-Path $leonida)) { Write-Host "No $leonida. Buil
 # Nothing is downloaded here: Get-D3D12.cmd fetches it once.
 $windowsBuild = [int](Get-CimInstance Win32_OperatingSystem).BuildNumber
 $agility = Join-Path (Split-Path $leonida) 'D3D12\D3D12Core.dll'
-if ($windowsBuild -lt 22000 -and -not (Test-Path $agility)) {
+if ($windowsBuild -lt 22000 -and -not (Test-Path $agility) -and -not $ForceSM66) {
     Write-Host "Windows 10 (build $windowsBuild): its own Direct3D 12 refuses the game's shaders (shader model 6.6)."
     Write-Host "Get-D3D12.cmd in the d3d12 folder fetches Microsoft's newer runtime (about 22 MB, from nuget.org) into"
-    Write-Host "$(Split-Path $agility); then start this again."
+    Write-Host "$(Split-Path $agility); then start this again. Press Force SM6.6 report in the launcher to try without it."
     if (-not $DryRun) { return }
+}
+elseif ($windowsBuild -lt 22000 -and -not (Test-Path $agility) -and $ForceSM66) {
+    Write-Host "Windows 10: forcing the SM6.6 report. Without $agility the runtime can still refuse the pipelines."
 }
 # A build nobody noted the making of (cargo by hand) is taken at its word: with DLSS if the files are there.
 # $dlssCan: DLSS can run (its files and a build with it), whoever asks for it: this start, or the F1 menu later.
@@ -129,6 +133,7 @@ $dlssCan = -not $NoDlss -and $DlssDir -and ($hasDlss -or -not (Test-Path $built)
 $dlssOn = $wantDlss -and $dlssCan
 
 $settings = @{
+    LEONIDA_FORCE_SM66 = if ($ForceSM66) { '1' } else { '0' }
     # The play set. Textures are waited for: one loaded once at the start could stay empty for the run otherwise.
     LEONIDA_TEXTURE_NO_WAIT = '0'; LEONIDA_RELAY = '2'; LEONIDA_CARD_STEPS = '2'
     LEONIDA_WIDE_BACK = '1'; LEONIDA_CARD_REHASH_RUNS = '1'
@@ -272,6 +277,18 @@ $settings = @{
     # 20.7. Sections of 2 MiB measured the same (91.7, 91.8, 111.4). '0' in -More: one section, as before.
     LEONIDA_SECTION_MB = '16'
 }
+function Clamp-MemorySetting {
+    param([string]$Name, [long]$Minimum, [long]$Maximum, [long]$Default)
+    if (-not $settings.ContainsKey($Name) -and $Default -lt 0) { return }
+    $raw = if ($settings.ContainsKey($Name)) { "$($settings[$Name])" } else { "$Default" }
+    $value = $Default
+    if ($raw -match '^\d+$') { $value = [long]$raw }
+    if ($value -lt $Minimum -or $value -gt $Maximum) {
+        if ($Default -lt 0) { $settings.Remove($Name); return }
+        $value = $Default
+    }
+    $settings[$Name] = "$value"
+}
 # The card's own memory, from its driver's key (HardwareInformation.qwMemorySize, 64-bit; Win32_VideoController's
 # AdapterRAM stops at 4 GB), the largest adapter's; 0 when unknown.
 $vram = 0
@@ -409,16 +426,16 @@ if ($Adapter) { $settings.LEONIDA_ADAPTER = $Adapter }
 if ($PSBoundParameters.ContainsKey('WindowsBarMB')) {
     $settings.LEONIDA_WINDOWS_BAR_MB = $WindowsBarMB.ToString([Globalization.CultureInfo]::InvariantCulture)
 } else {
-    # Without -WindowsBarMB, PCs with under 24 GB of RAM get 3072 (PR #6). Windows lets a card share at most half
+    # Without -WindowsBarMB, PCs with under 24 GB of RAM get 1024. Windows lets a card share at most half
     # the RAM, and the windows filled that on a 16 GB PC (RTX 3060) about a minute into the world (0x8007000E, then
-    # a driver fault). 32 GB and more never got there, so they keep the runtime default (0, off).
+    # a driver fault). Larger PCs keep the runtime default (0, off).
     # Under 48 GB since 2026-11-27: on a 32 GB PC the layer held 28 GB (19 of it in memory), the PC had 745 MB
     # free and read 100-200 pages a second from the page file; with the windows in the card's memory it held 24.7
     # GB and the PC had 3 GB free. The frame took as long either way.
     $ram = try { (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory } catch { 0 }
     if ($ram -gt 0 -and $ram -lt 48GB -and -not $smallCard) {
-        $settings.LEONIDA_WINDOWS_BAR_MB = '3072'
-        Write-Host "$([math]::Round($ram / 1GB)) GB of RAM: title memory windows in the card's memory the CPU maps, up to 3 GB (-WindowsBarMB 0 turns this off)"
+        $settings.LEONIDA_WINDOWS_BAR_MB = '1024'
+        Write-Host "$([math]::Round($ram / 1GB)) GB of RAM: title memory windows in the card's memory the CPU maps, up to 1 GB (-WindowsBarMB 0 turns this off)"
     }
 }
 
@@ -434,7 +451,17 @@ if (Test-Path $menuFile) {
         if ($v) { $settings[$k] = $v } else { $settings.Remove($k) }
     }
 }
-# Leonida: the runs write down the pipelines the title creates (pipeline/known.rs), for the precompile below.
+Clamp-MemorySetting -Name LEONIDA_TITLE_MEMORY_MB -Minimum 2048 -Maximum 16384 -Default 16384
+Clamp-MemorySetting -Name LEONIDA_BIG_COMPILE_BUDGET_MB -Minimum 0 -Maximum 12288 -Default -1
+Clamp-MemorySetting -Name LEONIDA_ARENA_MB -Minimum 16 -Maximum 2048 -Default 2048
+Clamp-MemorySetting -Name LEONIDA_TITLE_WINDOWS_MB -Minimum 0 -Maximum 2048 -Default 2048
+Clamp-MemorySetting -Name LEONIDA_GEOMETRY_MB -Minimum 1 -Maximum 3072 -Default 3072
+Clamp-MemorySetting -Name LEONIDA_TITLE_BUFFERS_MB -Minimum 0 -Maximum 512 -Default 512
+Clamp-MemorySetting -Name LEONIDA_CARD_BUFFERS_MB -Minimum 0 -Maximum 512 -Default 512
+Clamp-MemorySetting -Name LEONIDA_TEXTURE_BUDGET_MB -Minimum 0 -Maximum 2048 -Default 2048
+Clamp-MemorySetting -Name LEONIDA_WINDOWS_BAR_MB -Minimum 0 -Maximum 1024 -Default 1024
+$settings.LEONIDA_GEOMETRY_HOST = '1'
+
 if (-not $NoPrecompile) { $settings.LEONIDA_PIPELINE_BOOK = '1' }
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
 # DLSS only where it can be: a menu choice of it without the files or the build falls back to the stretch

@@ -2,6 +2,7 @@
 
 #include "d3d12_title_buffer_windows.h"
 #include "../src/memory_breakdown.h"
+#include "../src/memory_figures.h"
 #include "../src/title_geometry_watch.h"
 #include <atomic>
 #include <chrono>
@@ -228,7 +229,7 @@ public:
     static std::uint64_t cap() {
         static const std::uint64_t value = []() -> std::uint64_t {
             const char* opt = std::getenv("LEONIDA_GEOMETRY_MB");
-            return opt ? (std::min)(std::strtoull(opt, nullptr, 10), 8192ull) << 20 : 0ull;
+            return opt ? (std::min)(std::strtoull(opt, nullptr, 10), uint64_t(leonida::kVideoBudgetMiB) * 3 / 8) << 20 : 0ull;
         }();
         return value;
     }

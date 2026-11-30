@@ -1851,12 +1851,17 @@ fn texture_floor_bytes(vram_budget: Option<u64>) -> u64 {
 
 /// The limit `LEONIDA_TEXTURE_BUDGET_MB` sets on the bytes of host copies of
 /// the title's textures, if it is set.
+#[cfg(any(windows, test))]
+fn texture_budget_bytes_from_mb(mb: u64) -> u64 {
+    mb.min(crate::host::VIDEO_BUDGET_BYTES >> 22) << 20
+}
+
 #[cfg(windows)]
 fn texture_budget_bytes() -> Option<u64> {
     static LIMIT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         let mb = std::env::var("LEONIDA_TEXTURE_BUDGET_MB").ok()?;
-        mb.trim().parse::<u64>().ok().map(|mb| mb << 20)
+        mb.trim().parse::<u64>().ok().map(texture_budget_bytes_from_mb)
     })
 }
 
@@ -5262,6 +5267,14 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(texture_floor_bytes(Some(12 * GIB)), 2 * GIB);
         assert_eq!(texture_floor_bytes(Some(24 * GIB)), 2 * GIB);
         assert_eq!(texture_floor_bytes(Some(32 * GIB)), 2 * GIB);
+    }
+
+    #[test]
+    fn texture_budget_is_capped_to_a_quarter_of_the_video_limit() {
+        assert_eq!(texture_budget_bytes_from_mb(512), 512 << 20);
+        assert_eq!(texture_budget_bytes_from_mb(2048), 2048 << 20);
+        assert_eq!(texture_budget_bytes_from_mb(8192), 2048 << 20);
+        assert_eq!(texture_budget_bytes_from_mb(u64::MAX), 2048 << 20);
     }
 
     /// A placed texture viewed from a later level has a host copy of that

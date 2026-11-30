@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include "memory_figures.h"
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -89,7 +90,7 @@ inline uint64_t available_memory_bytes() {
 #ifdef _WIN32
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);
-    return GlobalMemoryStatusEx(&status) ? uint64_t(status.ullAvailPhys) : 0;
+    return GlobalMemoryStatusEx(&status) ? (std::min)(uint64_t(status.ullAvailPhys), leonida::kRamBudgetBytes) : 0;
 #elif defined(__linux__)
     std::FILE* f = std::fopen("/proc/meminfo", "r");
     if (!f) return 0;
@@ -101,7 +102,7 @@ inline uint64_t available_memory_bytes() {
     std::fclose(f);
     if (!found) return 0;
     const uint64_t room = cgroup_memory_room();
-    return std::max<uint64_t>(1, std::min(uint64_t(kb) * 1024, room));   // 0 would mean "unknown"
+    return std::min<uint64_t>(leonida::kRamBudgetBytes, std::max<uint64_t>(1, std::min(uint64_t(kb) * 1024, room)));
 #else
     return 0;
 #endif
@@ -119,7 +120,7 @@ inline uint64_t large_compile_budget_bytes() {
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);
     if (!GlobalMemoryStatusEx(&status)) return 0;
-    return large_compile_share(status.ullAvailPhys, status.ullAvailPageFile);
+    return large_compile_share((std::min)(uint64_t(status.ullAvailPhys), leonida::kRamBudgetBytes), status.ullAvailPageFile);
 #else
     return large_compile_share(available_memory_bytes(), UINT64_MAX);
 #endif

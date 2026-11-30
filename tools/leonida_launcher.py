@@ -43,6 +43,7 @@ ADAPTER = re.compile(r"^[\w #.()+-]{0,64}$")                         # part of a
 DEFAULTS: dict = {
     "game_dir": "",
     "data_dir": "",
+    "saves_dir": "",
     "mods_dir": "",
     "dlss": True,            # off = -NoDlss
     "ray_tracing": False,    # -RayTracing
@@ -53,6 +54,7 @@ DEFAULTS: dict = {
     "resolution": "",        # -Resolution <height>, empty = the default path
     "capture": False,        # -Capture
     "log": False,            # -Log
+    "force_sm66": False,
     "series_s": False,       # -SeriesS (the script's default is Series X)
     "dlss_mode": "",         # -Dlss <mode>, empty = the profile's own path
     "frame_gen": 0,          # -FrameGen <n>, 0 = off
@@ -160,6 +162,8 @@ def switch_args(settings: dict) -> list[str]:
         args.append("-Capture")
     if settings["log"]:
         args.append("-Log")
+    if settings["force_sm66"]:
+        args.append("-ForceSM66")
     return args
 
 
@@ -173,6 +177,8 @@ def play_command(settings: dict, repo: str = REPO, windows: bool = WINDOWS) -> l
                    os.path.join(repo, "scripts", "play-d3d12.ps1"), "-Game", game]
         if settings["data_dir"].strip():
             command += ["-Data", settings["data_dir"].strip()]
+        if settings["saves_dir"].strip():
+            command += ["-Saves", settings["saves_dir"].strip()]
         return command + switch_args(settings)
     # scripts/play-linux.sh takes the executable and --series-x; the other options are Windows launcher switches.
     command = ["sh", os.path.join(repo, "scripts", "play-linux.sh"), os.path.join(game, EXPECTED_EXE)]
@@ -291,6 +297,11 @@ def _saves_module():
 def data_root(settings: dict) -> str:
     """The data folder in use: the setting, else the default of scripts/play-d3d12.ps1 (<local>/Leonida/d3d12)."""
     return settings.get("data_dir", "").strip() or os.path.join(local_data_dir(), "Leonida", "d3d12")
+
+
+def progress_dir(settings: dict) -> str:
+    """The data root the game uses for saves: the chosen folder, else the data folder of scripts/play-d3d12.ps1."""
+    return settings.get("saves_dir", "").strip() or data_root(settings)
 
 
 def game_running(windows: bool = WINDOWS) -> bool:
@@ -671,10 +682,12 @@ def run_gui() -> int:
             ttk.Label(inner, textvariable=self.game_check).grid(row=3, column=1, sticky="w", padx=8)
             self.vars["game_dir"].trace_add("write", lambda *_: self.check_game())
             self.folder_row(inner, 4, "Data folder", "data_dir",
-                            "Shader caches and saves. Empty: the default (%LOCALAPPDATA%\\Leonida\\d3d12).")
-            self.folder_row(inner, 6, "Mods folder", "mods_dir", "Empty: the mods folder of this repository.")
+                            "Shader caches. Empty: the default (%LOCALAPPDATA%\\Leonida\\d3d12).")
+            self.folder_row(inner, 6, "Progress folder", "saves_dir",
+                            "Saves, backups and game settings. Empty: keep them in the Data folder.")
+            self.folder_row(inner, 8, "Mods folder", "mods_dir", "Empty: the mods folder of this repository.")
             options = ttk.LabelFrame(inner, text="Options (the switches of scripts\\play-d3d12.ps1)", padding=12)
-            options.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(20, 0))
+            options.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(20, 0))
             options.columnconfigure(0, weight=1)
             options.columnconfigure(1, weight=1)
             checks = (("dlss", "DLSS (off = -NoDlss: the picture is stretched)"),
@@ -684,7 +697,8 @@ def run_gui() -> int:
                       ("series_x", "Series X profile (-SeriesX, much slower)"),
                       ("quality", "Quality (-Quality, slower)"),
                       ("capture", "Capture: F9 saves a frame (-Capture)"),
-                      ("log", "Log to a file (-Log)"))
+                      ("log", "Log to a file (-Log)"),
+                      ("force_sm66", "Force SM6.6 report (-ForceSM66, Windows 10 compatibility)"))
             for index, (key, text) in enumerate(checks):
                 var = tk.BooleanVar(value=self.settings[key])
                 self.vars[key] = var
@@ -699,10 +713,10 @@ def run_gui() -> int:
             if not WINDOWS:
                 ttk.Label(inner, text="On Linux the launcher starts scripts/play-linux.sh, which takes the "
                           "game folder and the Series X profile; the other options are for Windows.",
-                          style="Muted.TLabel", wraplength=720).grid(row=9, column=0, columnspan=3, sticky="w",
+                          style="Muted.TLabel", wraplength=720).grid(row=11, column=0, columnspan=3, sticky="w",
                                                                      pady=(10, 0))
             buttons = ttk.Frame(inner)
-            buttons.grid(row=10, column=0, columnspan=3, sticky="w", pady=(18, 0))
+            buttons.grid(row=12, column=0, columnspan=3, sticky="w", pady=(18, 0))
             ttk.Button(buttons, text="Save", command=self.save).pack(side="left")
             self.saved_var = tk.StringVar()
             ttk.Label(buttons, textvariable=self.saved_var, style="Muted.TLabel").pack(side="left", padx=12)
@@ -841,8 +855,8 @@ def run_gui() -> int:
             self.save_items: dict = {}
 
         def saves_paths(self):
-            data = data_root(self.settings)
-            return data, self.saves.saves_root(data), self.saves.backups_dir(data)
+            progress = progress_dir(self.settings)
+            return progress, self.saves.saves_root(progress), self.saves.backups_dir(progress)
 
         def refresh_saves(self):
             _data, root, _backups = self.saves_paths()

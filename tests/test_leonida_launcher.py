@@ -24,14 +24,16 @@ class SettingsTests(unittest.TestCase):
     def test_round_trip_and_line_endings(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "sub", "launcher.json")
-            launcher.save_settings(settings(dlss=False, resolution="1080", data_dir="E:/d"), path)
+            launcher.save_settings(settings(dlss=False, resolution="1080", data_dir="E:/d",
+                                            saves_dir="P:/progress"), path)
             with open(path, "rb") as f:
                 raw = f.read()
             self.assertNotIn(b"\r", raw)
             self.assertTrue(raw.endswith(b"}\n"))
             loaded = launcher.load_settings(path)
             self.assertFalse(loaded["dlss"])
-            self.assertEqual((loaded["resolution"], loaded["data_dir"]), ("1080", "E:/d"))
+            self.assertEqual((loaded["resolution"], loaded["data_dir"], loaded["saves_dir"]),
+                             ("1080", "E:/d", "P:/progress"))
 
     def test_missing_or_broken_file_gives_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -66,12 +68,12 @@ class CommandTests(unittest.TestCase):
 
     def test_every_option_maps_to_its_switch(self):
         command = launcher.play_command(
-            settings(data_dir="E:/d", dlss=False, ray_tracing=True, smooth_motion=True, precompile=False,
-                     series_x=True, quality=True, resolution="1440", capture=True, log=True),
+            settings(data_dir="E:/d", saves_dir="P:/progress", dlss=False, ray_tracing=True, smooth_motion=True,
+                     precompile=False, series_x=True, quality=True, resolution="1440", capture=True, log=True),
             repo="R", windows=True)
-        self.assertEqual(command[6:], ["-Game", "D:/Games/GTA", "-Data", "E:/d", "-NoDlss", "-RayTracing",
-                                       "-SmoothMotion", "-NoPrecompile", "-SeriesX", "-Quality",
-                                       "-Resolution", "1440", "-Capture", "-Log"])
+        self.assertEqual(command[6:], ["-Game", "D:/Games/GTA", "-Data", "E:/d", "-Saves", "P:/progress",
+                                       "-NoDlss", "-RayTracing", "-SmoothMotion", "-NoPrecompile", "-SeriesX",
+                                       "-Quality", "-Resolution", "1440", "-Capture", "-Log"])
 
     def test_the_newer_switches(self):
         got = launcher.switch_args(settings(series_s=True, series_x=True, dlss_mode="balanced", frame_gen=3,
@@ -105,6 +107,19 @@ class CommandTests(unittest.TestCase):
                 self.assertIn("$" + arg[1:], text, arg)
         self.assertIn("$Game", text)
         self.assertIn("$Data", text)
+        self.assertIn("$Saves", text)
+
+    def test_force_sm66_switch(self):
+        self.assertEqual(launcher.switch_args(settings(force_sm66=True)), ["-ForceSM66"])
+        self.assertEqual(launcher.switch_args(settings()), [])
+        self.assertFalse(launcher.normalise({"force_sm66": "yes"})["force_sm66"])
+        self.assertTrue(launcher.normalise({"force_sm66": True})["force_sm66"])
+        for name in ("scripts/play-d3d12.ps1", "d3d12/scripts/play-nvidia.ps1",
+                     "d3d12/crates/leonida-shader/src/emit/host.rs", "d3d12/crates/leonida-gpu/src/host.rs"):
+            self.assertIn("LEONIDA_FORCE_SM66" if name.endswith(".rs") else "$ForceSM66",
+                          (ROOT / name).read_text(encoding="utf-8"), name)
+        self.assertIn("LEONIDA_FORCE_SM66",
+                      (ROOT / "d3d12/scripts/play-nvidia.ps1").read_text(encoding="utf-8"))
 
     def test_linux_command(self):
         command = launcher.play_command(settings(game_dir="/g", series_x=True, dlss=False), repo="/r",

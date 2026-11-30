@@ -22,15 +22,21 @@ Standard library only (`tools/leonida_launcher.py`).
   the log is the truth). Only one thing runs at a time: while it runs PLAY is replaced by Stop, which, after a
   confirmation, ends the process and everything it started (`taskkill /T /F`; on Linux the process group).
 - **Settings**: the game folder (a picker, and a check that `game_scarlett_master.exe` is in it), the data folder
-  (empty = the script's default), the mods folder, and the options of `play-d3d12.ps1`: DLSS (off is `-NoDlss`),
+  (caches; empty = the script's default), the progress folder (saves, backups and the title's own settings; empty =
+  keep them in the data folder), the mods folder, and the options of `play-d3d12.ps1`: DLSS (off is `-NoDlss`),
   `-RayTracing`, `-SmoothMotion`, shader preparation (off is `-NoPrecompile`), `-SeriesX`, `-Quality`, `-Resolution`
-  (default = none), `-Capture`, `-Log`. On Linux only the game folder and Series X are used.
+   (default = none), `-Capture`, `-Log` and `Force SM6.6 report` (`-ForceSM66`, Windows 10 only). The report button is
+   also on the Play page, so it can be pressed just before starting. It sets `LEONIDA_FORCE_SM66=1` and skips the
+   Windows 10 shader-model stop; it does not install the Agility SDK, so the runtime can still refuse SM6.6 pipelines.
+   On Linux only the game folder and Series X are used.
+
 - **Mods**: the `mods\*\mod.json` of the mods folder (this repository's `mods` unless changed), with the enabled flag
   written back as the mod manager does it (`tools/leonida_mods.py`); a button opens that manager.
-- **Saves**: the D3D12 runtime's saves under the data folder, `<data>\data\7952987A\saves\<user id>\<configuration>\<Name>~<FNV-1a 64
-  hex>\v<N>\{0, 1, manifest}` (`d3d12/crates/leonida-hle/src/modules/xgamesave.rs`; `tools/leonida_saves.py`). Containers and
-  their blobs are listed with size, modified time and the newest readable version. Actions: back up one container or
-  all (a ZIP in `<data>\save-backups`), restore from a backup (confirmation, and the current saves are backed up
+- **Saves**: the D3D12 runtime's saves under the progress folder, `<progress>\data\7952987A\saves\<user id>\<configuration>\<Name>~<FNV-1a 64
+  hex>\v<N>\{0, 1, manifest}` (`d3d12/crates/leonida-hle/src/modules/xgamesave.rs`; `tools/leonida_saves.py`). With no
+  progress folder chosen, `<progress>` is the data folder. Containers and their blobs are listed with size, modified
+  time and the newest readable version. Actions: back up one container or all (a ZIP in `<progress>\save-backups`),
+  restore from a backup (confirmation, and the current saves are backed up
   first), duplicate a container under a new name, delete (the folder is moved to `save-backups\deleted`, not erased),
   export and import a single blob, and a read-only hex and strings viewer. All of them are refused while the game
   is running.
@@ -48,7 +54,8 @@ window. Unknown or mistyped keys are ignored.
 
 `python -I tests/test_leonida_saves.py` does the same for the Saves page on fake save trees. `python -I tests/test_leonida_launcher.py` covers the parts without a window: reading and writing the settings, the
 command line each option produces (checked against the switch names in `scripts/play-d3d12.ps1`), the mod list and
-the newest-picture search.
+the newest-picture search. `python -I tests/test_launcher_serve.py` checks the HTML launcher's server, including that
+backups are written under the chosen progress folder.
 
 ## Saves: what the bytes are, and what is not edited
 
@@ -76,10 +83,15 @@ the newest-picture search.
 `launcher/index.html` is a second front end in the layout of a publisher's game launcher (a slim rail with the
 game's tile, a picture over the whole window, the sections top right, the logo with a large PLAY button), and
 `launcher/serve.py` the small server behind it. `python -I launcher/serve.py` serves it on 127.0.0.1 only and opens
-it in a window of its own (Edge or Chrome in app mode, else the default browser). `--no-run` only looks: PLAY and the
-tools print the command they would run. `Launcher.bat` still opens the Tkinter window above.
+  it in a window of its own (Edge or Chrome in app mode, else the default browser). `--no-run` only looks: PLAY and the
+  tools print the command they would run. `Launcher.bat` still opens the Tkinter window above.
+- On a phone, the same page becomes one column: the logo sits in a top glass pill, the sections move into a bottom
+  glass tab bar above the home indicator, and every card, field and button fits the width with 44 px touch targets.
+  Safe-area insets and `100dvh` keep the layout clear of the notch and the home bar; the glass is blurred, layered
+  gradients with a soft highlight, not an image. It is meant for iPhone 17 in portrait, but works on any narrow screen.
 
 - Who may ask: a request must name this machine in Host and carry the token written into the page for that run (a
+
   header for `/api`, a cookie for pictures and the event stream). Mods, saves and captures are named by folder, name
   or index, never by path.
 - The HTML launcher writes its own log at every start: a timestamped `launcher-*.log` in `logs` under the launcher's

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- launcher/serve.py writes this run's token here; opened as a file, the page shows sample data instead. -->
 <meta name="leonida-token" content="">
 <title>Leonida Launcher</title>
@@ -181,6 +181,8 @@ h2.label { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: 
 .btn.quiet { background: transparent; border-color: transparent; box-shadow: none; }
 .btn.light { background: rgba(255, 255, 255, .9); border-color: rgba(255, 255, 255, .9); color: #0b0b0d; }
 .btn.danger { color: var(--bad); }
+.btn.sm66 { margin-top: 12px; }
+.btn.sm66[aria-pressed="true"] { background: rgba(255, 214, 10, .18); border-color: rgba(255, 214, 10, .6); color: #ffe680; }
 .settings { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; align-items: start; }
 .groups { display: grid; gap: 30px; min-width: 0; }
 .field { display: grid; grid-template-columns: minmax(170px, 2fr) minmax(0, 3fr); gap: 8px 28px; align-items: start; padding: 16px 0; border-top: 1px solid var(--line); }
@@ -262,6 +264,79 @@ h2.label { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: 
   .menu { left: 4px; bottom: auto; top: 76px; }
   .field { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 560px) {
+  :root { --pad: 14px; --radius: 22px; }
+  html, body { height: 100dvh; }
+  body { background: radial-gradient(circle at 20% 0%, #25305a 0, #0a0d19 48%, #05070d 100%); }
+  button, a, input, label { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  .app { display: block; height: 100dvh; padding: calc(env(safe-area-inset-top) + 70px) 10px calc(env(safe-area-inset-bottom) + 78px); }
+  .rail { position: fixed; z-index: 40; top: calc(env(safe-area-inset-top) + 8px); left: calc(env(safe-area-inset-left) + 10px); width: auto; height: 52px; margin: 0; padding: 0 12px 0 8px; display: flex; align-items: center; overflow: visible; border-radius: 999px;
+          background: radial-gradient(120% 160% at 10% 0%, rgba(255,255,255,.34), transparent 52%), linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.06));
+          box-shadow: 0 10px 30px rgba(4,8,20,.4), inset 0 1px 0 rgba(255,255,255,.36); }
+  .rail .logo, .app[data-rail="wide"] .rail .logo { height: 52px; margin: 0; padding: 0; gap: 8px; }
+  .rail .logo img, .rail .logo svg { width: 36px; height: 36px; }
+  .rail .logo b, .app[data-rail="wide"] .rail .logo b { display: block; font-size: 15px; }
+  .lib, .rail-toggle { display: none; }
+  main { height: 100%; border-radius: 28px; }
+  .top { position: absolute; inset: 0 0 auto 0; height: auto; padding: 14px calc(14px + env(safe-area-inset-right)) 0 0; justify-content: flex-end; gap: 8px; pointer-events: none; }
+  .top nav { position: fixed; z-index: 50; top: auto; left: calc(env(safe-area-inset-left) + 8px); right: calc(env(safe-area-inset-right) + 8px); bottom: calc(env(safe-area-inset-bottom) + 8px); flex: none; width: auto; max-width: none; padding: 6px; gap: 2px; justify-content: flex-start;
+             border-radius: 24px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+             background: radial-gradient(120% 160% at 12% 0%, rgba(255,255,255,.3), transparent 55%), rgba(20,24,40,.68);
+             box-shadow: 0 12px 34px rgba(4,8,20,.46), inset 0 1px 0 rgba(255,255,255,.32); pointer-events: auto; }
+  .top nav::-webkit-scrollbar { display: none; }
+  .top nav a { flex: 1 0 auto; min-height: 44px; display: grid; place-items: center; padding: 10px 11px; font-size: 12px; }
+  .top nav a[aria-current="page"] { box-shadow: 0 2px 10px rgba(5,8,20,.24), inset 0 1px 0 rgba(255,255,255,.6); }
+  .avatar { width: 40px; height: 40px; pointer-events: auto; }
+  .scroll { inset: 0; padding: 0 0 calc(88px + env(safe-area-inset-bottom)); overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .sample { left: 14px; top: 56px; max-width: calc(100% - 28px); font-size: 11px; }
+  #page-play { display: block; padding: 14px 12px 26px; }
+  .title { width: 100%; padding: 18px; border-radius: 28px;
+           background: radial-gradient(130% 100% at 8% -12%, rgba(255,255,255,.35), transparent 48%), linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,.06)); }
+  .biglogo { width: min(64vw, 190px); height: 112px; }
+  .wordmark { font-size: 38px; }
+  .cta { display: grid; grid-template-columns: minmax(0, 1fr) 50px; gap: 9px; margin-top: 16px; }
+  .play { width: 100%; min-width: 0; min-height: 56px; padding: 0 18px; font-size: 17px; }
+  .kebab { width: 50px; height: 56px; }
+  .menu { left: 0; right: 0; top: auto; bottom: calc(100% + 8px); width: auto; max-height: min(52dvh, 360px); overflow-y: auto; }
+  .menu button { min-height: 44px; }
+  .status { width: 100%; max-width: none; }
+  .status .row { flex-wrap: wrap; }
+  .page { padding: 18px 14px calc(104px + env(safe-area-inset-bottom)); gap: 18px; }
+  .page-head h1 { font-size: 30px; }
+  .page-head p { font-size: 13px; }
+  .page-head .row { gap: 8px; }
+  .btn { min-height: 44px; padding: 11px 15px; }
+  .settings { display: block; }
+  .groups { gap: 22px; }
+  .field { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 0; }
+  .field .lbl small { max-width: none; }
+  .field .ctl input[type="text"] { flex: 1 1 100%; width: 100%; min-height: 46px; font-size: 16px; }
+  .seg span { padding: 11px 13px; font-size: 12px; }
+  .switch { width: 52px; height: 32px; }
+  .switch i::after { width: 26px; height: 26px; }
+  .switch input:checked + i::after { transform: translateX(20px); }
+  .summary { position: static; margin-top: 18px; border-radius: 24px; }
+  .rows > li { padding: 12px; }
+  .rows .grow { flex-basis: 100%; }
+  .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tools { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .tool { padding: 16px; border-radius: 22px; }
+  .prose { font-size: 13px; }
+  .logchip { left: 14px; right: 14px; bottom: 8px; max-width: none; min-height: 42px; }
+  .logsheet { height: min(62dvh, 430px); border-radius: 26px 26px 12px 12px; }
+  .logsheet header { padding: 8px 12px 8px 14px; }
+  .logsheet header h2 small { font-size: 10px; }
+  .logsheet pre { padding: 10px 14px calc(76px + env(safe-area-inset-bottom)); font-size: 12px; }
+  .toast { left: calc(env(safe-area-inset-left) + 14px); right: calc(env(safe-area-inset-right) + 14px); bottom: calc(env(safe-area-inset-bottom) + 86px); max-width: none; }
+}
+@media (max-width: 560px) and (max-height: 720px) {
+  .app { padding-top: calc(env(safe-area-inset-top) + 60px); }
+  .rail, .rail .logo, .app[data-rail="wide"] .rail .logo { height: 46px; }
+  .rail .logo img, .rail .logo svg { width: 30px; height: 30px; }
+  .biglogo { height: 82px; }
+  .wordmark { font-size: 32px; }
+  .title { padding: 14px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -317,6 +392,7 @@ h2.label { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: 
             </div>
           </div>
           <div class="status" id="status" role="status"><b></b><span></span></div>
+          <button class="btn sm66" type="button" id="force-sm66" aria-pressed="false" title="Windows 10 only: report shader model 6.6 even when Direct3D 12 stops at 6.5. Pipeline creation can still fail without the D3D12 Agility SDK.">Force SM6.6 report: off</button>
         </div>
       </section>
 
@@ -333,6 +409,7 @@ h2.label { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: 
         <header class="page-head"><h1>Saves</h1><p id="saves-where"></p>
           <div class="row">
             <button class="btn" type="button" data-save="backup-all">Back up all</button>
+            <button class="btn" type="button" data-open="saves"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>Progress folder</button>
             <button class="btn" type="button" data-open="backups"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>Backups folder</button>
           </div>
         </header>
@@ -453,15 +530,17 @@ for (const img of document.querySelectorAll("img[data-logo]")) {
 // ---------------------------------------------------------------- the options and what they stand for
 // The keys are those of the launcher's settings file (tools/leonida_launcher.py). Two controls stand for two keys
 // each: `console` (series_s, series_x) and `upscale` (dlss, off = -NoDlss, and dlss_mode, -Dlss <mode>).
-const DEFAULTS = { game_dir: "", data_dir: "", mods_dir: "", background: "", series_s: false, series_x: false, dlss: true, dlss_mode: "", resolution: "",
+const DEFAULTS = { game_dir: "", data_dir: "", saves_dir: "", mods_dir: "", background: "", series_s: false, series_x: false, dlss: true, dlss_mode: "", resolution: "",
   frame_gen: 0, smooth_motion: false, aspect: "", present_scale: "", ray_tracing: false, quality: false, adapter: "", precompile: true,
-  capture: false, log: false };
+  capture: false, log: false, force_sm66: false };
 const GROUPS = [
   { title: "Folders", fields: [
     { key: "game_dir", kind: "path", label: "Game folder", check: "game",
       help: "Your own copy: the folder with game_scarlett_master.exe in it. The launcher only reads it." },
     { key: "data_dir", kind: "path", label: "Data folder", placeholder: "%LOCALAPPDATA%\\Leonida\\d3d12",
-      help: "Shader caches and saves are kept here. Empty uses the folder shown." },
+      help: "Shader caches are kept here. Empty uses the folder shown." },
+    { key: "saves_dir", kind: "path", label: "Progress folder", placeholder: "The Data folder",
+      help: "Saves, backups and game settings are kept here. Empty keeps them in the Data folder." },
     { key: "mods_dir", kind: "path", label: "Mods folder", placeholder: "mods, in this repository", help: "Empty uses the repository's own." } ] },
   { title: "Picture", fields: [
     { key: "console", kind: "seg", label: "Console profile", options: [["x", "Series X"], ["s", "Series S"]],
@@ -487,6 +566,8 @@ const GROUPS = [
   { title: "Start", fields: [
     { key: "precompile", kind: "switch", label: "Prepare shaders first", windows: true,
       help: "Every shader is translated and the pipelines of earlier runs are made before the game starts: minutes the first time, seconds after. Off starts at once, and the world can come up half drawn." },
+    { key: "force_sm66", kind: "switch", label: "Force SM6.6 report", windows: true,
+      help: "Windows 10: report shader model 6.6 even when D3D12 stops at 6.5. This only changes the capability check; without the Agility SDK the runtime can still refuse SM6.6 pipelines." },
     { key: "capture", kind: "switch", label: "Capture key", windows: true, help: "F9 in the game saves that frame to %LOCALAPPDATA%\\Leonida\\captures." },
     { key: "log", kind: "switch", label: "Write a log file", windows: true, help: "The runtime's log goes to %LOCALAPPDATA%\\Leonida\\logs." } ] },
   { title: "Launcher", fields: [
@@ -522,12 +603,14 @@ function switchArgs(s) {
   if (s.adapter.trim()) a.push("-Adapter", s.adapter.trim());
   if (s.capture) a.push("-Capture");
   if (s.log) a.push("-Log");
+  if (s.force_sm66) a.push("-ForceSM66");
   return a;
 }
 function localCommand(s) {
   if (!s.game_dir.trim()) return null;
   const c = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\play-d3d12.ps1", "-Game", s.game_dir.trim()];
   if (s.data_dir.trim()) c.push("-Data", s.data_dir.trim());
+  if (s.saves_dir.trim()) c.push("-Saves", s.saves_dir.trim());
   return c.concat(switchArgs(s));
 }
 function quote(arg) { return /[\s"']/.test(arg) ? '"' + arg.replace(/"/g, '\\"') + '"' : arg; }
@@ -562,6 +645,7 @@ const SAMPLE = {
   checks: [
     { id: "game", state: "ok", title: "Game folder", detail: "game_scarlett_master.exe found" },
     { id: "data", state: "ok", title: "Data folder", detail: "%LOCALAPPDATA%\\Leonida\\d3d12" },
+    { id: "saves", state: "ok", title: "Progress folder", detail: "%LOCALAPPDATA%\\Leonida\\d3d12" },
     { id: "runtime", state: "ok", title: "Runtime", detail: "leonida.exe is built" },
     { id: "dlss", state: "todo", title: "NVIDIA's DLSS files", detail: "Not fetched: about 70 MB from NVIDIA's GitHub", go: "#tools", action: "Fetch" },
   ],
@@ -617,6 +701,10 @@ function renderPlay() {
   b.className = "play" + (S.job.running ? " is-stop" : "");
   b.textContent = S.job.running ? "Stop" : ready.tone === "todo" ? "Set up" : "Play";
   const st = $("status"); st.dataset.tone = ready.tone;
+  const sm = $("force-sm66");
+  sm.hidden = S.platform !== "windows";
+  sm.textContent = "Force SM6.6 report: " + (s.force_sm66 ? "on" : "off");
+  sm.setAttribute("aria-pressed", String(!!s.force_sm66));
   if (stopAsked && S.job.running) {
     fill(st, h("b", null, "Stop the game?"), h("span", null, "It ends at once, with everything the start script began. Progress since the last save is lost."),
       h("div", { class: "row" }, h("button", { class: "btn danger", type: "button", onclick: () => { stopAsked = false; act("stop", {}); } }, "Stop it"),
@@ -760,12 +848,12 @@ function renderMods() {
 }
 function renderSaves() {
   const list = S.saves.containers;
-  $("saves-where").textContent = "The runtime's save containers under " + S.saves.root + ". Back-ups are ZIP files in the data folder; nothing here edits a save.";
+  $("saves-where").textContent = "The runtime's save containers under " + S.saves.root + ". Back-ups are ZIP files in the progress folder; nothing here edits a save.";
   fill($("saves"), list.length ? list.map(c => h("li", null,
       h("div", { class: "grow" }, h("b", null, c.name), h("small", null, c.problem || (c.blobs + " blobs, version " + c.version + ", changed " + day(c.modified)))),
       h("span", { class: "num" }, bytes(c.size)),
       h("button", { class: "btn", type: "button", onclick: () => act("save", { name: c.name, action: "backup" }) }, "Back up")))
-    : h("li", null, h("span", { class: "grow" }, S.saves.error || "No saves under this data folder yet. The game writes the first one.")));
+    : h("li", null, h("span", { class: "grow" }, S.saves.error || "No saves in this progress folder yet. The game writes the first one.")));
 }
 function renderCaptures() {
   fill($("captures"), S.captures.length
@@ -803,6 +891,8 @@ function route() {
   const name = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : "play";
   for (const p of PAGES) $("page-" + p).hidden = p !== name;
   for (const a of document.querySelectorAll("#nav a")) a.getAttribute("href") === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  const active = document.querySelector("#nav a[aria-current='page']");
+  if (active && matchMedia("(max-width: 560px)").matches) active.scrollIntoView({ behavior: "auto", block: "nearest", inline: "center" });
   $("main").dataset.page = name; $("scroll").scrollTop = 0; menu(false); tone(); chip();
   paintArt();
 }
@@ -828,6 +918,7 @@ document.addEventListener("click", e => {
   } else if (!e.target.closest("#kebab")) menu(false);
 });
 $("play").addEventListener("click", pressPlay);
+$("force-sm66").addEventListener("click", () => change({ force_sm66: !S.settings.force_sm66 }));
 $("kebab").addEventListener("click", () => menu($("menu").hidden));
 $("avatar").addEventListener("click", () => { location.hash = "#about"; });
 $("rail-toggle").addEventListener("click", () => { const app = $("app"); app.dataset.rail = app.dataset.rail === "wide" ? "narrow" : "wide"; setTimeout(paintArt, 0); });

@@ -21,6 +21,10 @@ files are there (`Get-NVIDIA-DLSS.cmd`): it shows twice the frames, held to 28 a
 (`LEONIDA_FG_LIMIT_FPS`) with presents paced evenly (`LEONIDA_PRESENT_SMOOTH`); `-NoFrameGen` turns it off. The
 measurements and what is still wrong in the picture are in the [top-level README](../README.md#where-it-stands).
 
+The current play scripts cap the runtime's memory settings to **16 GB of RAM and 8 GB of VRAM**. Values above a cap are
+reduced to the low-memory profile's defaults, and geometry copies stay in system memory so the card keeps room for
+textures and render targets.
+
 ## Leonida's picture fixes
 
 | What it fixes | Setting (default) | Where | Credit |
@@ -398,6 +402,10 @@ MB, from nuget.org, checked against its SHA-256 and Microsoft's signature) into
 of the `D3D12Core.dll` there, and `D3D12SDKPath`). Windows 11 needs nothing:
 where no such folder is there, the exe asks for Windows' own runtime.
 `scripts\play-nvidia.ps1` stops with this hint on Windows 10 without the folder.
+`-ForceSM66` (the launcher's **Force SM6.6 report** button) skips that stop and sets
+`LEONIDA_FORCE_SM66=1`, which makes the shader checks report SM6.6. It does not
+change the runtime's DXIL support: without `Get-D3D12.cmd`, pipeline creation
+can still be refused.
 
 **For DLSS and DLSS frame generation, run `Get-NVIDIA-DLSS.cmd` once** (double
 click it, or `Get-NVIDIA-DLSS.cmd -NoStreamline` for DLSS alone). It downloads
@@ -511,16 +519,13 @@ What to expect:
   memory. Use 720p or lower on Series S.
 - Series S cannot go above 1080p: its output is 1080p, and the script says so
   and stops if asked for more.
-- **16 GB PCs: turned on for you, best with resizable BAR enabled.**
+- **16 GB RAM is the cap now: windows use at most 1024 MiB, best with resizable BAR enabled.**
   On the tested 16 GB PC with an RTX 3060, shared GPU memory approached its
   limit about a minute into the world (`0x8007000E`, then a driver fault).
-  The 3072 MiB cap from [PR #6](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/6)
-  let eligible title memory windows use CPU-mapped VRAM while the card had room.
-  The launcher sets it by itself on PCs with under 24 GB of RAM (Windows lets
-  the card share half the RAM) and leaves it off on larger ones. Pass a cap in
-  MiB to `play-nvidia.ps1` or any resolution wrapper to choose for yourself:
-  `-WindowsBarMB 0` disables it, and `-More @{LEONIDA_WINDOWS_BAR_MB='...'}`
-  takes precedence.
+  The earlier 3072 MiB cap let eligible title memory windows use CPU-mapped VRAM
+  while the card had room; the current scripts clamp it to 1024 MiB to hold the
+  16 GB RAM / 8 GB VRAM budget. `-WindowsBarMB 0` disables it, and a larger value
+  in `-More` is clamped back to 1024.
 
 ### More than one card, and other cards
 

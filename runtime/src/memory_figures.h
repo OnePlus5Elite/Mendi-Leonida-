@@ -28,6 +28,11 @@
 
 namespace leonida {
 
+inline constexpr std::uint64_t kRamBudgetBytes = 16ull << 30;
+inline constexpr std::uint64_t kVideoBudgetBytes = 8ull << 30;
+inline constexpr unsigned kRamBudgetMiB = 16u * 1024u;
+inline constexpr unsigned kVideoBudgetMiB = 8u * 1024u;
+
 struct VramBudget {
     // False when there is nothing to show: no VK_EXT_memory_budget on the device, no device, or a device that
     // reports no budget for any DEVICE_LOCAL heap. The views show "n/a" then, not a 0.

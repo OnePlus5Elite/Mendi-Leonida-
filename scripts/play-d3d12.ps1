@@ -38,11 +38,13 @@
 # -DryRun        prints the settings this start would run with and stops: nothing is built or started
 #
 # Builds d3d12/ when it is missing (d3d12\scripts\build-nvidia.ps1: the diag profile, with DLSS when NVIDIA's files
-# are there), keeps the caches and saves under -Data, and hands everything else to d3d12\scripts\play-nvidia.ps1:
+# are there), keeps the caches under -Data and saves under -Saves (the Data folder when -Saves is empty), and hands
+# everything else to d3d12\scripts\play-nvidia.ps1:
 # -SeriesX, -Quality, -Adapter and -More pass through. Nothing goes online.
 param(
     [Parameter(Mandatory = $true)][string]$Game,
     [string]$Data = (Join-Path $env:LOCALAPPDATA "Leonida\d3d12"),
+    [string]$Saves = "",
     [switch]$SeriesX,
     [switch]$SeriesS,
     [switch]$Quality,
@@ -64,6 +66,7 @@ param(
     [switch]$Capture,
     [switch]$NoPrecompile,
     [switch]$Log,
+    [switch]$ForceSM66,
     [switch]$DryRun
 )
 
@@ -78,10 +81,11 @@ if (-not $DryRun -and ($Rebuild -or -not (Test-Path $exe))) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
 }
 # A shader cache of its own: one filled before the renderer changed (cache\) does not fit its pipelines.
-New-Item -ItemType Directory -Force (Join-Path $Data "cache-2"), (Join-Path $Data "data") | Out-Null
+if (-not $Saves) { $Saves = $Data }
+New-Item -ItemType Directory -Force (Join-Path $Data "cache-2"), (Join-Path $Saves "data") | Out-Null
 $env:LEONIDA_GAME_DIR = (Resolve-Path $Game).Path
 $env:LEONIDA_CACHE_DIR = Join-Path $Data "cache-2"
-$env:LEONIDA_DATA_DIR = Join-Path $Data "data"
+$env:LEONIDA_DATA_DIR = Join-Path $Saves "data"
 
 # Leonida: Smooth Motion only with -SmoothMotion (it was the default for one start, which the title did not
 # survive; -NoSmoothMotion is kept and means the same as leaving -SmoothMotion out).
@@ -97,7 +101,7 @@ if ($Dlss) { $launch.Dlss = $Dlss }
 if ($FrameGen) { $launch.FrameGen = $FrameGen }
 if ($Aspect) { $launch.Aspect = $Aspect }
 if ($PresentScale) { $launch.PresentScale = $PresentScale }
-foreach ($switch in 'Quality', 'NoDlss', 'NoFrameGen', 'MotionBlur', 'RayTracing', 'Capture', 'NoPrecompile', 'Log', 'DryRun') {
+foreach ($switch in 'Quality', 'NoDlss', 'NoFrameGen', 'MotionBlur', 'RayTracing', 'Capture', 'NoPrecompile', 'Log', 'ForceSM66', 'DryRun') {
     if ($PSBoundParameters[$switch]) { $launch[$switch] = $true }
 }
 if ($Resolution) { $launch.Resolution = $Resolution }

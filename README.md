@@ -66,7 +66,7 @@ Discord: https://discord.gg/ETf4qj5acN · Telegram: https://t.me/mandyport
 
 On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of that morning about 10.
 
-**Optimization for now targets only CPU i5-12400F, GPU RTX 4060 Ti 8 GB and 32 GB RAM.** Other configurations are not tuned yet.
+**Optimization for now targets CPU i5-12400F, GPU RTX 4060 Ti 8 GB, at most 16 GB of RAM and at most 8 GB of VRAM.** The play scripts cap the runtime's memory settings to that budget; other configurations are not tuned yet.
 
 ## Playing it
 
@@ -88,7 +88,9 @@ On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of tha
    generation need (about 70 MB, from NVIDIA's own GitHub) into `d3d12\nvidia-sdk\`. Without them the game runs
    all the same, without DLSS and frame generation.
 3. **Windows 10 only:** double-click `d3d12\Get-D3D12.cmd` once. Windows 10's own Direct3D 12 stops at shader model
-   6.5; this fetches Microsoft's newer runtime (the D3D12 Agility SDK) for the game to use.
+   6.5; this fetches Microsoft's newer runtime (the D3D12 Agility SDK) for the game to use. Alternatively press
+   **Force SM6.6 report** in the launcher: the start script sets `LEONIDA_FORCE_SM66=1` and skips the Windows 10 stop.
+   It only spoofs the capability report; the runtime can still refuse 6.6 pipelines, so `Get-D3D12.cmd` is the real fix.
 4. Double-click **`Launcher.bat`** and press PLAY (settings, mods, saves and tools are on its other pages:
    [docs/launcher.md](docs/launcher.md)). Or from PowerShell:
 

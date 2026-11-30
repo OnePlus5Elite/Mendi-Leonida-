@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "shims.h"
+#include "../src/memory_figures.h"
 #include "startup_trace.h"
 #include "xmem.h"
 #include "placed_image_map_note.h"
@@ -244,7 +245,7 @@ BOOL __stdcall XMemGetWorkingSetStatistics(uint32_t /*kind*/, void* stats) {
     MEMORYSTATUSEX ms{sizeof(ms)};
     uint64_t total_memory = 12ULL * 1024 * 1024 * 1024;
     if (GlobalMemoryStatusEx(&ms) && ms.ullTotalPhys != 0) {
-        total_memory = ms.ullTotalPhys;
+        total_memory = (std::min)(uint64_t(ms.ullTotalPhys), leonida::kRamBudgetBytes);
     }
     // Optional override (matching XSystemGetAppMemoryUsageLimit) so memory-constrained hosts can cap title pools.
     char env[32]{};
@@ -255,7 +256,7 @@ BOOL __stdcall XMemGetWorkingSetStatistics(uint32_t /*kind*/, void* stats) {
         unsigned long long mib = std::strtoull(env, &end, 10);
         if (errno == 0 && end != env && *end == '\0' && mib > 0) {
             if (mib < 2048ULL) mib = 2048ULL;
-            if (mib > 65536ULL) mib = 65536ULL;
+            if (mib > leonida::kRamBudgetMiB) mib = leonida::kRamBudgetMiB;
             total_memory = static_cast<uint64_t>(mib) * 1024ULL * 1024ULL;
         }
     }

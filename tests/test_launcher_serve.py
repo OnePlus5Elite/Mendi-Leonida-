@@ -87,6 +87,49 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(os.listdir(dst), [])
 
 
+class ProgressFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = os.path.join(self.tmp.name, "data")
+        self.progress = os.path.join(self.tmp.name, "progress")
+        self.settings = os.path.join(self.tmp.name, "launcher.json")
+        Path(self.settings).write_text(json.dumps({"data_dir": self.data, "saves_dir": self.progress}),
+                                       encoding="utf-8")
+        old_logs = serve.core.logs_dir
+        serve.core.logs_dir = lambda: os.path.join(self.tmp.name, "logs")
+        self.addCleanup(lambda: setattr(serve.core, "logs_dir", old_logs))
+        self.launcher = serve.Launcher(settings_path=self.settings, can_run=False)
+        self.addCleanup(self.launcher.close)
+
+    def test_the_progress_folder_is_the_save_and_backup_root(self):
+        settings = self.launcher.settings()
+        self.assertEqual(serve.core.progress_dir(settings), self.progress)
+        self.assertEqual(next(c for c in self.launcher.checks(settings) if c["id"] == "saves")["detail"],
+                         self.progress + " (made at the first start)")
+        self.assertEqual(self.launcher.saves(settings)["root"],
+                         os.path.join(self.progress, "data", "7952987A", "saves"))
+        self.assertEqual(self.launcher.folder_of("saves"), self.progress)
+        self.assertEqual(self.launcher.folder_of("backups"), os.path.join(self.progress, "save-backups"))
+
+    def test_backup_is_written_under_the_chosen_folder(self):
+        saves = serve.core._saves_module()
+        root = saves.saves_root(self.progress)
+        vdir = Path(root, "0009000000000001", "cfg", saves.container_dir_name("Player"), "v1")
+        vdir.mkdir(parents=True)
+        (vdir / "0").write_bytes(b"made up")
+        (vdir / "manifest").write_bytes(saves.build_manifest("Player", "Player", ["Blob"]))
+        old = serve.core.game_running
+        serve.core.game_running = lambda: False
+        try:
+            message = self.launcher.save_action("backup-all", "")
+        finally:
+            serve.core.game_running = old
+        self.assertTrue(message.endswith(os.path.join(self.progress, "save-backups") + os.sep +
+                                         os.path.basename(message)), message)
+        self.assertEqual(len(list(Path(self.progress, "save-backups").glob("*.zip"))), 1)
+
+
 class LogTests(unittest.TestCase):
     def test_every_said_line_is_saved(self):
         with tempfile.TemporaryDirectory() as tmp:

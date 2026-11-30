@@ -66,6 +66,25 @@ set_default LEONIDA_COMPOSE 1
 set_default LEONIDA_NAN_SCRUB 1
 set_default LEONIDA_AMBIENT_AIR 1.5
 set_default LEONIDA_AMBIENT_MOST 2
+cap_env() {
+    name=$1
+    maximum=$2
+    fallback=$3
+    value=${!name:-$fallback}
+    case "$value" in ''|*[!0-9]*) value=$fallback ;; esac
+    if [ "$value" -gt "$maximum" ]; then value=$fallback; fi
+    export "$name=$value"
+}
+cap_env LEONIDA_TITLE_MEMORY_MB 16384 16384
+cap_env LEONIDA_ARENA_MB 2048 2048
+cap_env LEONIDA_TITLE_WINDOWS_MB 2048 2048
+cap_env LEONIDA_GEOMETRY_MB 3072 3072
+cap_env LEONIDA_TITLE_BUFFERS_MB 512 512
+cap_env LEONIDA_CARD_BUFFERS_MB 512 512
+cap_env LEONIDA_TEXTURE_BUDGET_MB 2048 2048
+cap_env LEONIDA_WINDOWS_BAR_MB 1024 1024
+if [ -n "${LEONIDA_BIG_COMPILE_BUDGET_MB:-}" ]; then cap_env LEONIDA_BIG_COMPILE_BUDGET_MB 12288 12288; fi
+export LEONIDA_GEOMETRY_HOST=1
 
 echo "Leonida: $console under Wine with the bundled VKD3D-Proton ($(head -n 1 "$vkd3d/SOURCE.txt" 2>/dev/null || echo bundled))"
 exec wine "$runtime" run "$game_exe" --execute --console "$console"
