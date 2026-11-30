@@ -18,8 +18,11 @@ class ReleaseExe(unittest.TestCase):
             text,
         )
         self.assertIn("release/leonida-x86_64.exe", text)
+        self.assertIn("GH_REPO: ${{ github.repository }}", text)
+        self.assertIn("gh release view $env:TAG --repo $env:GH_REPO", text)
         self.assertIn("gh release upload", text)
         self.assertIn("gh release create", text)
+        self.assertNotIn("            exit 0\n", text)
 
     def test_local_helper_uses_the_same_asset_name(self):
         with open(HELPER, "rb") as f:
