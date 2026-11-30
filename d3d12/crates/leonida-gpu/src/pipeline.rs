@@ -61,29 +61,20 @@ pub(crate) struct Shader {
     /// The first 8 bytes of its BLAKE3, as logged.
     pub(crate) hash: String,
     container: Vec<u8>,
-    /// Its part in the stand-in for the indirect light.
-    #[cfg(windows)]
-    pub(crate) ambient: Option<crate::ambient::Role>,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
-    /// A pixel shader translated for draws under the console's sample mask, in this form
-    /// ([`Shader::masked`]); `None` for the title's own. Its hash is the title's shader's: what
-    /// goes by the hash (skip lists, sampler scopes, bake passes) takes it for that shader.
+    /// Whether its code walks the ray-tracing structures, once looked at
+    /// ([`Shader::walks`]).
     #[cfg(windows)]
-    pub(crate) mask: Option<leonida_shader::emit::PixelMask>,
-    /// This shader's masked twins, one for each form asked for.
+    walks: OnceLock<bool>,
+    /// Its result gets the least indirect light ([`crate::ambient`]).
     #[cfg(windows)]
-    masked_twins: Mutex<Vec<Arc<Shader>>>,
+    pub(crate) resolves_light: bool,
 }
 
 impl std::fmt::Debug for Shader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.stage, self.hash)?;
-        #[cfg(windows)]
-        if self.mask.is_some() {
-            write!(f, " masked")?;
-        }
-        Ok(())
+        write!(f, "{} {}", self.stage, self.hash)
     }
 }
 
@@ -113,23 +104,6 @@ pub(crate) fn kept() -> [u64; 7] {
     ]
 }
 
-/// Leonida: the program's own name in its container (`CS_WaterClip...`,
-/// `PS_...`), for logs: a refused or skipped hash says nothing by itself.
-pub(crate) fn program_name(container: &[u8]) -> Option<String> {
-    const STAGES: [&[u8]; 8] = [b"CS_", b"PS_", b"VS_", b"MS_", b"AS_", b"GS_", b"HS_", b"DS_"];
-    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    for at in 0..container.len().saturating_sub(6) {
-        if (at > 0 && ident(container[at - 1])) || !STAGES.iter().any(|s| container[at..].starts_with(s)) {
-            continue;
-        }
-        let end = container[at..].iter().position(|&b| !ident(b)).map_or(container.len(), |n| at + n);
-        if end - at >= 6 {
-            return Some(String::from_utf8_lossy(&container[at..end]).into_owned());
-        }
-    }
-    None
-}
-
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     let full = blake3::hash(bytes);
@@ -145,13 +119,13 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 hash: full.to_hex()[..16].to_owned(),
                 container: bytes.to_vec(),
                 #[cfg(windows)]
-                ambient: (stage == "compute").then(|| crate::ambient::role(bytes)).flatten(),
-                #[cfg(windows)]
                 translated: OnceLock::new(),
                 #[cfg(windows)]
-                mask: None,
+                walks: OnceLock::new(),
                 #[cfg(windows)]
-                masked_twins: Mutex::new(Vec::new()),
+                resolves_light: bytes
+                    .windows(crate::ambient::PROGRAM.len())
+                    .any(|w| w == crate::ambient::PROGRAM),
             })
         })
         .clone()
@@ -161,34 +135,10 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
 #[cfg(windows)]
 pub(crate) struct Translated {
     pub(crate) host: leonida_shader::emit::HostShader,
-    /// A compute program's threads in a group.
-    pub(crate) threads: Option<[u32; 3]>,
     pub(crate) used: Vec<leonida_shader::UsedResource>,
-    pub(crate) tables: crate::draw::TablePlan,
     /// Whether the shader's code can store to buffer memory ([`stores`]);
     /// true when its code is not known.
     pub(crate) stores: bool,
-    /// Whether it can store through raw addresses ([`stores_by_address`]).
-    pub(crate) stores_by_address: bool,
-    /// Whether it can store to buffer memory otherwise than through a buffer view
-    /// ([`stores_past_views`]); true when its code is not known.
-    pub(crate) stores_past_views: bool,
-    /// Whether its code can write through unordered access at all: a store
-    /// to buffer memory ([`stores`]) or to a texture ([`image_stores`]); true
-    /// when its code is not known. What a later wait for every shader write
-    /// has to wait for (`crate::draw::State::wait_for_writes`).
-    pub(crate) writes: bool,
-    /// A compute program translated to run several console groups to a host group
-    /// (`LEONIDA_GROUP_PACK`): where its console grid goes (`crate::draw::pack_of`).
-    pub(crate) pack: Option<crate::draw::PackWords>,
-    /// Whether a bound packed program was logged (`crate::draw::pack_of`).
-    pub(crate) pack_logged: std::sync::atomic::AtomicBool,
-    /// Whether it stores through a view it picks from the heap by an index,
-    /// once asked (`crate::picked`).
-    pub(crate) picks: std::sync::atomic::AtomicU8,
-    /// Whether all it stores to buffers goes through views bound to it, once asked
-    /// ([`stores_bound`]).
-    pub(crate) bound: std::sync::atomic::AtomicU8,
 }
 
 #[cfg(windows)]
@@ -198,18 +148,13 @@ impl Shader {
     pub(crate) fn translated(&self) -> Option<&Translated> {
         self.translated
             .get_or_init(|| {
-                let done = translate(&self.container, self.mask);
+                let done = translate(&self.container);
                 // `LEONIDA_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
                 // translated (`.dxil`), by the hash crash reports name it with
                 if let Some(dir) = std::env::var_os("LEONIDA_SHADER_SAVE") {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
-                    // (A masked twin's beside it: `<hash>.pixel.mask<row>`.)
-                    let masked = match self.mask {
-                        Some(m) => format!(".mask{}", m.position_row.map_or_else(String::new, |r| r.to_string())),
-                        None => String::new(),
-                    };
-                    let stem = format!("{}.{}{masked}", self.hash, self.stage);
+                    let stem = format!("{}.{}", self.hash, self.stage);
                     let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &self.container);
                     if let Ok(t) = &done {
                         let _ = std::fs::write(dir.join(format!("{stem}.dxil")), &t.host.dxil);
@@ -223,15 +168,9 @@ impl Shader {
                     Ok(t) => tracing::info!(
                         stage = self.stage,
                         hash = %self.hash,
-                        masked = self.mask.is_some(),
                         user_data = t.host.user_data.len(),
                         samplers = t.host.samplers.len(),
                         "shader translated"
-                    ),
-                    Err(e) if self.mask.is_some() => tracing::warn!(
-                        hash = %self.hash,
-                        error = %e,
-                        "a pixel shader does not translate for draws under a sample mask: those draws draw every pixel"
                     ),
                     Err(e) => tracing::warn!(
                         stage = self.stage,
@@ -247,64 +186,17 @@ impl Shader {
 }
 
 #[cfg(windows)]
-impl Shader {
-    /// The translation if it is made, without making it.
-    fn translation_made(&self) -> Option<&Translated> {
-        self.translated.get()?.as_ref()
-    }
-
-    /// This pixel shader as translated for draws under the console's sample mask, in the form
-    /// `mask` (`leonida_shader::emit::with_pixel_mask`): another shader to pipelines and to the
-    /// pipeline library, made once for each form.
-    pub(crate) fn masked(&self, mask: leonida_shader::emit::PixelMask) -> Arc<Shader> {
-        let mut twins = self.masked_twins.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(twin) = twins.iter().find(|t| t.mask == Some(mask)) {
-            return twin.clone();
-        }
-        let twin = Arc::new(Shader {
-            stage: self.stage,
-            hash: self.hash.clone(),
-            container: self.container.clone(),
-            ambient: None,
-            translated: OnceLock::new(),
-            mask: Some(mask),
-            masked_twins: Mutex::new(Vec::new()),
-        });
-        twins.push(twin.clone());
-        twin
-    }
-
-    /// The console programs of the container; `None` if they are not known.
-    pub(crate) fn programs(&self) -> Option<Vec<leonida_shader::NativeProgram>> {
-        use leonida_shader::{Container, FourCC};
-        let c = Container::parse(&self.container).ok()?;
-        let part = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC))?;
-        leonida_shader::native_programs(part.data).ok()
-    }
-}
-
-#[cfg(windows)]
-fn translate(container: &[u8], mask: Option<leonida_shader::emit::PixelMask>) -> Result<Translated, String> {
+fn translate(container: &[u8]) -> Result<Translated, String> {
     use leonida_shader::{Container, FourCC, HwStage};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
     let c = Container::parse(container).map_err(|e| e.to_string())?;
-    let programs = match c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) {
+    let programs = match c.part(FourCC::DXIL) {
         Some(part) => leonida_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = match mask {
-        Some(mask) => crate::shader_cache::host_shader_masked(container, mask)?,
-        None => crate::shader_cache::host_shader(container)?,
-    };
+    let host = crate::shader_cache::host_shader(container)?;
     let stores = programs.is_empty() || programs.iter().any(stores);
-    let threads = programs.iter().find_map(|p| match &p.io {
-        leonida_shader::native::StageIo::Cs(cs) if cs.threads.iter().all(|&n| n > 0) => Some(cs.threads),
-        _ => None,
-    });
-    let stores_by_address = programs.is_empty() || programs.iter().any(stores_by_address);
-    let stores_past_views = programs.is_empty() || programs.iter().any(stores_past_views);
-    let writes = stores || programs.iter().any(image_stores);
     let used = programs
         .into_iter()
         .find(|p| {
@@ -315,27 +207,7 @@ fn translate(container: &[u8], mask: Option<leonida_shader::emit::PixelMask>) ->
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    let tables = crate::draw::TablePlan::new(&used, &host.root_indexed_views);
-    let pack = crate::draw::pack_in(&host.user_data);
-    // A program that carries any of the console grid's words but not all of them (or no packing),
-    // would have every thread leave at once: it does not translate.
-    if pack.is_none() && crate::draw::has_pack_words(&host.user_data) {
-        return Err("a packed program without the console grid's three words (LEONIDA_GROUP_PACK)".to_owned());
-    }
-    Ok(Translated {
-        host,
-        threads,
-        used,
-        tables,
-        stores,
-        stores_by_address,
-        stores_past_views,
-        writes,
-        pack,
-        pack_logged: Default::default(),
-        picks: Default::default(),
-        bound: Default::default(),
-    })
+    Ok(Translated { host, used, stores })
 }
 
 /// The compute pipelines of the console's ray-tracing structure builder
@@ -351,11 +223,8 @@ fn translate(container: &[u8], mask: Option<leonida_shader::emit::PixelMask>) ->
 /// So a builder dispatch runs only while every builder pipeline the title
 /// has created has a host pipeline; the first builder dispatch makes them
 /// all on the spot instead of over the next frames (a stage "still being
-/// made" would be a dropped stage). While one cannot be made the builder
-/// is off; it is looked at again when the title creates another. A stage
-/// that could not be bound stops the stages after it for the rest of that
-/// frame and the next ([`builder_rests`]); it turned the builder off for the
-/// rest of the run at first.
+/// made" would be a dropped stage). One that cannot be made turns the
+/// builder off for the rest of the run.
 ///
 /// shortcut: and only with `LEONIDA_BVH_BUILDER=1`, until a run has shown
 /// the whole builder and the host side of title memory by address
@@ -366,18 +235,15 @@ struct Builder {
     pipelines: Vec<Arc<make::Pending>>,
     /// Every one of `pipelines` has a host pipeline.
     whole: bool,
-    /// One could not be made, of so many (0: none).
-    off: usize,
-    /// No stage runs before this frame.
-    rests: u64,
+    /// One could not be made.
+    off: bool,
 }
 
 #[cfg(windows)]
 static BUILDER: Mutex<Builder> = Mutex::new(Builder {
     pipelines: Vec::new(),
     whole: false,
-    off: 0,
-    rests: 0,
+    off: false,
 });
 
 /// Whether `shaders` are a pipeline of the structure builder.
@@ -410,10 +276,85 @@ pub(crate) fn builder_quarantined(this: This) -> bool {
     is_builder(this) && *ON.get_or_init(|| std::env::var_os("LEONIDA_BVH_QUARANTINE").is_some_and(|v| v == "1"))
 }
 
-/// Whether the title's pipeline `this` is a graphics pipeline (it has a graphics state).
 #[cfg(windows)]
-pub(crate) fn is_graphics(this: This) -> bool {
-    !this.is_null() && pipeline(this).host.graphics.is_some()
+impl Shader {
+    /// Whether the program walks the ray-tracing structures: its code has
+    /// an `image_bvh_intersect_ray` or `image_bvh64_intersect_ray`. Looked
+    /// at once, when a dispatch first asks.
+    fn walks(&self) -> bool {
+        *self.walks.get_or_init(|| container_walks(&self.container))
+    }
+}
+
+/// Whether a console container's code tests rays against the nodes of a
+/// ray-tracing structure.
+#[cfg(windows)]
+fn container_walks(container: &[u8]) -> bool {
+    use leonida_shader::{Container, FourCC};
+    let Ok(c) = Container::parse(container) else {
+        return false;
+    };
+    c.part(FourCC::DXIL)
+        .and_then(|part| leonida_shader::native_programs(part.data).ok())
+        .is_some_and(|programs| programs.iter().any(|p| code_walks(&p.code)))
+}
+
+/// Whether native code has a ray-tracing node test.
+#[cfg(windows)]
+fn code_walks(code: &[u8]) -> bool {
+    leonida_shader::gfx10::decode(code).is_ok_and(|code| code.iter().any(|i| i.name().is_some_and(|n| n.starts_with("image_bvh"))))
+}
+
+/// Dispatches held back by [`walk_held`] since the last frame line.
+#[cfg(windows)]
+pub(crate) static WALKS_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a dispatch with the title's pipeline `this` is held back
+/// because its program walks ray-tracing structures nothing has built
+/// (`LEONIDA_BVH_HOLD=1`; off by default).
+///
+/// The structure builder does not run (see [`Builder`]: only with
+/// `LEONIDA_BVH_BUILDER=1`, and then only whole, which a host of 32-lane
+/// waves does not manage yet). The title's ray-traced passes run all the
+/// same: 64 programs of its shader pack test rays against structure nodes
+/// (ray-traced shadows, screen probes, reflections, the irradiance cache;
+/// one of them, `CS_IrradianceCache_ShadowTrace_WithFar` f607780aa8e502d0,
+/// from the first world frame on in every run). Each walks, in a loop the
+/// title bounds at 65,535 steps a wave, whatever bytes lie where the
+/// structure would be: what it returns is not a picture of the scene, and
+/// how long it runs depends on those bytes. Upstream's pull request 2311
+/// measured a card hung in exactly that dispatch on an NVIDIA card, every
+/// run, and both card losses of ours since the draw windows' own fault was
+/// fixed (runs 208 and 224) came within a second of the first use of the
+/// programs that shade those rays' hits (`CS_RaytracingResolve`).
+///
+/// With the switch such a dispatch is dropped until the builder has run
+/// whole. What the passes would have written stays as the title left it
+/// (their targets are not cleared by us): the picture has to be looked at.
+#[cfg(windows)]
+pub(crate) fn walk_held(this: This) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if this.is_null() || !*ON.get_or_init(|| std::env::var_os("LEONIDA_BVH_HOLD").is_some_and(|v| v == "1")) {
+        return false;
+    }
+    let p = pipeline(this);
+    if !p.shaders.iter().any(|s| s.stage == "compute" && s.walks()) {
+        return false;
+    }
+    // (Asked only for the few programs that walk: the lock is the builder's.)
+    if BUILDER.lock().unwrap_or_else(|e| e.into_inner()).whole {
+        return false;
+    }
+    if WALKS_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing::info!(
+                shaders = ?p.shaders,
+                "a dispatch of a program that walks ray-tracing structures is held back: the structure builder has not                  built them (LEONIDA_BVH_HOLD=1); the first one"
+            );
+        });
+    }
+    true
 }
 
 /// Whether the title's pipeline `this` is one of the structure builder's.
@@ -422,15 +363,13 @@ pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
 }
 
-/// A stage of the builder was dropped after all: none runs for the rest of
-/// this frame and the next (what it fed is not there).
+/// A stage of the builder was dropped after all: none runs from here on.
 #[cfg(windows)]
-pub(crate) fn builder_rests(why: &'static str) {
+pub(crate) fn builder_off(why: &'static str) {
     let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
-    b.rests = crate::frame::current() + 2;
-    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
-        tracing::warn!(why, "the ray-tracing structure builder rests for this frame and the next: its stages run all or none");
+    if !b.off {
+        b.off = true;
+        tracing::warn!(why, "the ray-tracing structure builder is turned off for the rest of the run: its stages run all or none");
     }
 }
 
@@ -443,24 +382,22 @@ pub(crate) fn builder_runs() -> bool {
         return false;
     }
     let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
-    if b.off == b.pipelines.len() || crate::frame::current() < b.rests {
+    if b.off {
         return false;
     }
     if b.whole {
         return true;
     }
-    let missing: Vec<String> = b.pipelines.iter().filter(|p| !make::now(p)).map(|p| make::hashes(p)).collect();
-    if !missing.is_empty() {
-        b.off = b.pipelines.len();
+    let missing = b.pipelines.iter().filter(|p| !make::now(p)).count();
+    if missing > 0 {
+        b.off = true;
         tracing::warn!(
-            missing = missing.len(),
+            missing,
             of = b.pipelines.len(),
-            which = ?missing,
             "the ray-tracing structure builder stays off: not all of its programs have a host pipeline, and its stages run all or none"
         );
         return false;
     }
-    b.off = 0;
     tracing::info!(
         pipelines = b.pipelines.len(),
         "the ray-tracing structure builder runs: all of its programs have host pipelines"
@@ -498,210 +435,6 @@ fn stores(program: &leonida_shader::NativeProgram) -> bool {
     })
 }
 
-/// Whether a console program has an image store or atomic (it writes a
-/// texture through unordered access), or code that does not decode.
-/// After felicienradio/cold-project-vi 1141d35 (vitutu, from
-/// ZigZagBoi1/ScarlettPort; GPL-3.0-or-later).
-#[cfg(windows)]
-fn image_stores(program: &leonida_shader::NativeProgram) -> bool {
-    use leonida_shader::gfx10::{Encoding, decode};
-    let Ok(code) = decode(&program.code) else {
-        return true;
-    };
-    code.iter()
-        .any(|i| matches!(i.encoding, Encoding::Mimg) && i.name().is_none_or(|n| n.contains("store") || n.contains("atomic")))
-}
-
-/// Whether a console program can store to memory through raw addresses
-/// (`crate::memory`): a flat or global store or atomic, or code that does
-/// not decode. The programs that only walk ray-tracing structures do not,
-/// whatever they store through views.
-#[cfg(windows)]
-fn stores_by_address(program: &leonida_shader::NativeProgram) -> bool {
-    use leonida_shader::gfx10::{Encoding, decode};
-    let Ok(code) = decode(&program.code) else {
-        return true;
-    };
-    code.iter().any(|i| {
-        matches!(i.encoding, Encoding::Flat | Encoding::Global)
-            && i.name()
-                .is_none_or(|n| (n.contains("store") || n.contains("atomic")) && !n.contains("scratch"))
-    })
-}
-
-/// Whether a console program can store to buffer memory otherwise than through a buffer view:
-/// of what [`stores`] counts, anything but a buffer or typed-buffer store or atomic the table
-/// knows (a scalar-memory, flat or global store, an instruction outside the table, an indirect
-/// jump, code that does not decode). What a program stores through buffer views lands in the
-/// views bound to it, whose ranges a list is told (`crate::shadow::Shadow::gpu_writes`); the
-/// rest can land anywhere (`LEONIDA_INDIRECT_BATCH=4`, `crate::draw`).
-#[cfg(windows)]
-fn stores_past_views(program: &leonida_shader::NativeProgram) -> bool {
-    use leonida_shader::gfx10::{Encoding, decode};
-    let Ok(code) = decode(&program.code) else {
-        return true;
-    };
-    code.iter().any(|i| {
-        let name = i.name();
-        match i.encoding {
-            Encoding::Mubuf | Encoding::Mtbuf => name.is_none(),
-            Encoding::Smem | Encoding::Flat | Encoding::Global => {
-                name.is_none_or(|n| (n.contains("store") || n.contains("atomic")) && !n.contains("scratch"))
-            }
-            Encoding::Sop1 => name.is_none_or(|n| matches!(n, "s_setpc_b64" | "s_swappc_b64")),
-            _ => false,
-        }
-    })
-}
-
-/// Whether everything a console program can store to buffers goes through views a list is told
-/// of at every bind of it (`crate::shadow::Shadow::gpu_writes`; `LEONIDA_INDIRECT_BATCH=4`, where
-/// a batch of indirect records stays open past such a program). Each buffer store or atomic has
-/// to go through
-///
-/// - a descriptor loaded from a fixed place in a table (no offset the program computes), at the
-///   first descriptor of an entry of its used-resource list that is an unordered access view:
-///   the entries `crate::draw::State::tables` goes through (`readable`) at every bind, by the
-///   first entry of each descriptor (`TableGroup::entry`), declaring the views of unordered
-///   access; a range of several views names only its first, so a store past it does not count;
-/// - or a descriptor built around a root view of unordered access, in a program whose user data
-///   is not spilled: the host binds that root view and declares it to the end of its host copy
-///   (`crate::draw::State::root_uav`); a spilled program reaches it through title memory by
-///   address instead.
-///
-/// A store through a view picked from the view heap, from a table at an offset the program
-/// computes, per lane out of memory (a waterfall loop), or built around another address, a
-/// scalar, flat or global store ([`stores_past_views`]), code that does not decode or that
-/// resource tracking does not follow: no. A program that stores to no buffer: yes.
-#[cfg(windows)]
-fn stores_in_bound_views(program: &leonida_shader::NativeProgram) -> bool {
-    use leonida_shader::gfx10::Fields;
-    use leonida_shader::native::{ResourceType, RootType};
-    use leonida_shader::resource::{Role, Source};
-    if !stores(program) {
-        return true;
-    }
-    if stores_past_views(program) || leonida_shader::spill::is_spilled(program) {
-        return false;
-    }
-    let Ok(p) = leonida_shader::spill::build(program) else {
-        return false;
-    };
-    // (As `crate::picked`: the structure only where plain tracking needs it.)
-    let plain = leonida_shader::resource::track(&p, &program.layout, program.stage, None);
-    let res = plain.or_else(|_| {
-        let st = leonida_shader::structure::structure(&p);
-        leonida_shader::resource::track(&p, &program.layout, program.stage, st.as_ref().ok())
-    });
-    let Ok(res) = res else {
-        return false;
-    };
-    let declared = |leaf: &Source| match leaf {
-        Source::Loaded { load, first } => {
-            let Some((_, a)) = res.scalar.iter().find(|(site, _)| site == load) else {
-                return false;
-            };
-            let Some(rp) = program.layout.get(a.param) else {
-                return false;
-            };
-            if rp.root != RootType::Table || a.dynamic.is_some() {
-                return false;
-            }
-            // The descriptor (32 bytes each) and the first entry of the table that names it.
-            let descriptor = (a.offset / 4 + u32::from(*first)) / 8;
-            program
-                .used
-                .iter()
-                .find(|u| u.root == RootType::Table && u.user_data == rp.user_data && u.table_offset_dwords / 8 == descriptor)
-                .is_some_and(|u| u.kind == ResourceType::Uav)
-        }
-        Source::Built { address, .. } => program.layout.get(address.param).is_some_and(|rp| {
-            rp.root == RootType::Descriptor
-                && program.used.iter().find(|u| u.root == RootType::Descriptor && u.user_data == rp.user_data).is_some_and(|u| u.kind == ResourceType::Uav)
-        }),
-        _ => false,
-    };
-    // Every buffer store or atomic of the code, each with the descriptor tracking found for it
-    // (one it did not find for, in a block it did not go through say, does not count).
-    p.blocks.iter().enumerate().all(|(b, block)| {
-        block.insts.iter().enumerate().all(|(i, inst)| {
-            let name = inst.name();
-            let stores = matches!(inst.fields, Fields::Buffer { .. }) && (name.contains("store") || name.contains("atomic"));
-            let mut found = res.descriptors.iter().filter(|d| d.site == (b, i) && d.role == Role::Resource).peekable();
-            !stores || found.peek().is_some() && found.all(|d| d.source.leaves().into_iter().all(declared))
-        })
-    })
-}
-
-/// [`stores_in_bound_views`] of every program of a shader that can store to buffers; and the one
-/// that does must be the program whose used-resource list the host binds by ([`translate`]: the
-/// first that is translated). No for code that is not known.
-#[cfg(windows)]
-fn bound_programs(all: &[leonida_shader::NativeProgram]) -> bool {
-    use leonida_shader::HwStage;
-    let first = all.iter().position(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Ms | HwStage::Cs));
-    !all.is_empty() && all.iter().enumerate().all(|(i, p)| !stores(p) || (Some(i) == first && stores_in_bound_views(p)))
-}
-
-/// What [`stores_bound`] knows of a shader ([`Translated::bound`]).
-#[cfg(windows)]
-const BOUND_UNKNOWN: u8 = 0;
-#[cfg(windows)]
-const BOUND_ASKED: u8 = 1;
-#[cfg(windows)]
-const BOUND_YES: u8 = 2;
-#[cfg(windows)]
-const BOUND_NO: u8 = 3;
-
-/// Shaders looked at by [`stores_bound`] since the last frame-rate line: those whose stores all go
-/// through views bound to them, and the others.
-#[cfg(windows)]
-pub(crate) static BOUND_SAID: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
-
-/// Whether all that `shader` (translated as `t`) can store to buffers goes through views a list
-/// is told of at every bind ([`bound_programs`]). The first time it is asked its programs are
-/// looked at on a thread of its own (resource tracking takes a good part of what a translation
-/// takes, and the recording threads do not wait for it); until that answers, no.
-#[cfg(windows)]
-pub(crate) fn stores_bound(shader: &Arc<Shader>, t: &Translated) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    match t.bound.load(Relaxed) {
-        BOUND_YES => true,
-        BOUND_UNKNOWN => {
-            if t.bound.compare_exchange(BOUND_UNKNOWN, BOUND_ASKED, Relaxed, Relaxed).is_ok() {
-                ask_bound(shader.clone());
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-#[cfg(windows)]
-fn ask_bound(shader: Arc<Shader>) {
-    use std::sync::atomic::Ordering::Relaxed;
-    use std::sync::mpsc::{Sender, channel};
-    static ASKS: OnceLock<Mutex<Sender<Arc<Shader>>>> = OnceLock::new();
-    let asks = ASKS.get_or_init(|| {
-        let (send, asks) = channel::<Arc<Shader>>();
-        let _ = std::thread::Builder::new().name("leonida-bound".into()).spawn(move || {
-            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
-            // SAFETY: this thread's own.
-            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-            for shader in asks {
-                let yes = shader.programs().is_some_and(|all| bound_programs(&all));
-                BOUND_SAID[usize::from(!yes)].fetch_add(1, Relaxed);
-                if let Some(t) = shader.translated() {
-                    t.bound.store(if yes { BOUND_YES } else { BOUND_NO }, Relaxed);
-                }
-            }
-        });
-        Mutex::new(send)
-    });
-    // (If the thread could not be made, the shader stays asked: no.)
-    let _ = asks.lock().unwrap_or_else(|e| e.into_inner()).send(shader);
-}
-
 #[repr(C)]
 struct Pipeline {
     object: Object,
@@ -714,21 +447,9 @@ struct Pipeline {
     /// (by a worker: the title may release the pipeline meanwhile).
     #[cfg(windows)]
     host: Arc<make::Pending>,
-    /// The host pipeline with its pixel shader translated for the console's sample mask, made on
-    /// the first draw under one ([`host_pipeline_masked`]); `None` without a pixel shader.
-    #[cfg(windows)]
-    masked: OnceLock<Option<Arc<make::Pending>>>,
     /// One of the ray-tracing structure builder's ([`Builder`]).
     #[cfg(windows)]
     builder: bool,
-    /// Whether the skip list leaves this pipeline out ([`is_skipped`]), kept
-    /// from the first time it is asked ([`kept_answer`]).
-    #[cfg(all(windows, feature = "diagnostics"))]
-    skip: std::sync::atomic::AtomicU8,
-    /// Which of the sets tried in turns name one of its shaders ([`skip_tried`]): a bit each,
-    /// and bit 7 once asked.
-    #[cfg(all(windows, feature = "diagnostics"))]
-    skip_try: std::sync::atomic::AtomicU8,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -767,72 +488,6 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
-/// LOCAL (fxceless a35c557393): as [`host_pipeline`], for a draw into views
-/// of the formats `bound`: if one has another format than the pipeline
-/// declares for its slot, the host pipeline made for the bound formats.
-#[cfg(windows)]
-pub(crate) fn host_pipeline_for<'a>(this: This, bound: &host::TargetFormats) -> Option<&'a host::HostPipeline> {
-    if this.is_null() {
-        return None;
-    }
-    let p = &pipeline(this).host;
-    if p.formats != *bound && host::formats_differ(&p.formats, bound) {
-        return make::for_formats(p, bound);
-    }
-    make::ready(p)
-}
-
-/// The host pipeline of a title pipeline for a draw under the console's sample mask into views
-/// of the formats `bound` (as [`host_pipeline_for`]): its pixel shader discards the pixels the
-/// mask leaves out (`leonida_shader::emit::with_pixel_mask`). `None` while it is being made (its
-/// first use starts that, and the draw does not wait), when the title's pipeline has no pixel
-/// shader, or when it cannot be made; the draw then takes the title's pipeline, which draws every
-/// pixel. Asked only once the title's pipeline is made: the masked pixel shader reads the
-/// position where the vertex or mesh shader writes it, which that translation says.
-#[cfg(windows)]
-pub(crate) fn host_pipeline_masked<'a>(this: This, bound: &host::TargetFormats) -> Option<&'a host::HostPipeline> {
-    if this.is_null() {
-        return None;
-    }
-    let p = pipeline(this);
-    let masked = match p.masked.get() {
-        Some(masked) => masked.as_ref()?,
-        None => {
-            let ps = p.shaders.iter().position(|s| s.stage == "pixel");
-            let before = p.shaders.iter().find(|s| matches!(s.stage, "vertex" | "mesh"));
-            // (Not on this thread: a stage not translated yet leaves it for a later draw.)
-            let position_row = match (ps, before) {
-                (Some(_), Some(before)) => leonida_shader::emit::position_row(&before.translation_made()?.host.dxil),
-                _ => None,
-            };
-            p.masked
-                .get_or_init(|| {
-                    let mut shaders = p.shaders.clone();
-                    shaders[ps?] = shaders[ps?].masked(leonida_shader::emit::PixelMask { position_row });
-                    let graphics = p.host.graphics.as_deref().map(|g| Box::new(g.clone()));
-                    Some(Arc::new(make::Pending::new(shaders, graphics)))
-                })
-                .as_ref()?
-        }
-    };
-    make::masked_for(masked, bound)
-}
-
-/// Why the title pipeline `this` has no host pipeline now, for the drop
-/// counters (`crate::drops`): on a skip list, not made yet, or refused.
-#[cfg(windows)]
-pub(crate) fn why_gone(this: This) -> crate::drops::Why {
-    use crate::drops::Why;
-    if this.is_null() {
-        return Why::Other;
-    }
-    match make::gone(&pipeline(this).host) {
-        make::Gone::LeftOut => Why::SkipList,
-        make::Gone::Making => Why::NotMade,
-        make::Gone::Refused => Why::Refused,
-    }
-}
-
 /// Host pipelines queued and not made yet.
 #[cfg(windows)]
 pub(crate) fn making() -> u64 {
@@ -840,8 +495,10 @@ pub(crate) fn making() -> u64 {
 }
 
 /// Draws and dispatches dropped since the last [`take_drops`], by reason
-/// (diagnostics).
-#[cfg(all(windows, feature = "diagnostics"))]
+/// (release builds too: the reasons name the shaders that do not
+/// translate and the pipelines the host refused, by how many draws each
+/// costs).
+#[cfg(windows)]
 static DROPS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 /// Shader hashes as printed in the pipeline diagnostics.
@@ -867,14 +524,10 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
 
 #[cfg(all(windows, feature = "diagnostics"))]
 fn skipped_shader(p: &Pipeline) -> Option<&str> {
-    // Leonida: a set, not a list. The launcher skips some 1,034 ray-tracing shaders, and every draw and dispatch
-    // asks here (diagnostics builds, which are the ones played): a scan of the list for each of the pipeline's
-    // shaders was ~3,000 string compares a draw, 23% of the list threads' running time in a Series X frame of
-    // ~6,000 draws (profile prof2, memmove/memcmp under prepare_for, dispatch and execute_indirect).
-    static HASHES: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
         let value = std::env::var("LEONIDA_SKIP_PIPELINES").unwrap_or_default();
-        parse_skip_hashes(&value).into_iter().collect()
+        parse_skip_hashes(&value)
     });
     if hashes.is_empty() {
         return None;
@@ -885,117 +538,41 @@ fn skipped_shader(p: &Pipeline) -> Option<&str> {
         .map(|shader| shader.hash.as_str())
 }
 
-/// A yes or no asked once and kept in `cell` (0: not asked yet, 1: no, 2:
-/// yes): `ask` runs the first time only. (Two threads that ask at once both
-/// run it and store the same answer.)
-#[cfg(any(all(windows, feature = "diagnostics"), test))]
-fn kept_answer(cell: &std::sync::atomic::AtomicU8, ask: impl FnOnce() -> bool) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    match cell.load(Relaxed) {
-        1 => false,
-        2 => true,
-        _ => {
-            let answer = ask();
-            cell.store(1 + u8::from(answer), Relaxed);
-            answer
-        }
-    }
-}
-
-/// Timing experiment: the pipelines with a shader that `LEONIDA_SKIP_TRY_A`, `_B` or `_C` names
-/// (hashes, as for `LEONIDA_SKIP_PIPELINES`) are left out while that switch is on. Each is a
-/// switch of `LEONIDA_AB` (`LEONIDA_AB=15,LEONIDA_SKIP_TRY_A,LEONIDA_SKIP_TRY_B`) and does nothing
-/// when it is not named there: a phase's frame time against the next one's says what those
-/// programs cost the card in the frame. Their lines of a timing run do not say it: a command's
-/// time there runs from the end of the command before it, so the first program behind the
-/// geometry is charged with the card finishing the geometry. For timing only: the picture is
-/// wrong while one is on, and what the programs left out make is stale for those after them.
-#[cfg(all(windows, feature = "diagnostics"))]
-fn skip_tried(p: &Pipeline) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    const NAMES: [&str; 3] = ["LEONIDA_SKIP_TRY_A", "LEONIDA_SKIP_TRY_B", "LEONIDA_SKIP_TRY_C"];
-    // The sets that are switches of this run, each with its number among the switches.
-    static SETS: OnceLock<Vec<(u32, std::collections::HashSet<String>)>> = OnceLock::new();
-    let sets = SETS.get_or_init(|| {
-        NAMES
-            .iter()
-            .filter_map(|name| {
-                let bit = crate::ab::bit(name)?;
-                let hashes: std::collections::HashSet<String> =
-                    parse_skip_hashes(&std::env::var(name).unwrap_or_default()).into_iter().collect();
-                (!hashes.is_empty()).then_some((bit, hashes))
-            })
-            .collect()
-    });
-    if sets.is_empty() {
-        return false;
-    }
-    let mut mask = p.skip_try.load(Relaxed);
-    if mask == 0 {
-        mask = 0x80;
-        for (n, (_, hashes)) in sets.iter().enumerate() {
-            if p.shaders.iter().any(|shader| hashes.contains(&shader.hash)) {
-                mask |= 1 << n;
-            }
-        }
-        p.skip_try.store(mask, Relaxed);
-    }
-    mask & 0x7f != 0 && sets.iter().enumerate().any(|(n, (bit, _))| mask >> n & 1 != 0 && crate::ab::on(*bit))
-}
-
-/// Whether the skip list (`LEONIDA_SKIP_PIPELINES`) leaves the pipeline out.
-/// Every draw, dispatch and indirect execution asks, on the threads that
-/// record lists; each ask looked every shader of the pipeline up in the
-/// list (a string hashed for each). The list is read once and a pipeline's
-/// shaders never change, so the pipeline keeps its answer: one byte read.
-/// `LEONIDA_SKIP_KEPT=0`: looked up each time, as before.
-///
-/// From aki-gta6/aki-runtime f8cdc2d (Aki-Developer), GPL-3.0 (there the
-/// list can change while the title runs, and the answer is kept by the
-/// list's count of changes).
 #[cfg(all(windows, feature = "diagnostics"))]
 pub(crate) fn is_skipped(this: This) -> bool {
-    if this.is_null() {
-        return false;
-    }
-    let p = pipeline(this);
-    if skip_tried(p) {
-        return true;
-    }
-    static KEPT: OnceLock<bool> = OnceLock::new();
-    if !*KEPT.get_or_init(|| std::env::var_os("LEONIDA_SKIP_KEPT").is_none_or(|v| v != "0")) {
-        return skipped_shader(p).is_some();
-    }
-    kept_answer(&p.skip, || skipped_shader(p).is_some())
+    !this.is_null() && skipped_shader(pipeline(this)).is_some()
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
-/// for want of a host pipeline (diagnostics).
-#[cfg(all(windows, feature = "diagnostics"))]
+/// for want of a host pipeline.
+#[cfg(windows)]
 pub(crate) fn note_drop(this: This) {
     let why = if this.is_null() {
         Some("no pipeline set".to_owned())
     } else {
         let p = pipeline(this);
-        skipped_shader(p)
-            .map(|hash| format!("skipped shader {hash}"))
-            .or_else(|| make::missing(&p.host))
+        #[cfg(feature = "diagnostics")]
+        let skipped = skipped_shader(p).map(|hash| format!("skipped shader {hash}"));
+        #[cfg(not(feature = "diagnostics"))]
+        let skipped = None;
+        skipped.or_else(|| make::missing(&p.host))
     };
     if let Some(why) = why {
         note_why(why);
     }
 }
 
-/// Counts a draw or dispatch dropped for `why` (diagnostics).
-#[cfg(all(windows, feature = "diagnostics"))]
+/// Counts a draw or dispatch dropped for `why`.
+#[cfg(windows)]
 pub(crate) fn note_why(why: String) {
+    #[cfg(feature = "diagnostics")]
     crate::capture::op(0, || format!("DROPPED {why}"));
     let mut drops = DROPS.lock().unwrap_or_else(|e| e.into_inner());
     *drops.get_or_insert_with(HashMap::new).entry(why).or_default() += 1;
 }
 
-/// The drops counted since the last call, most first (diagnostics).
-#[cfg(all(windows, feature = "diagnostics"))]
+/// The drops counted since the last call, most first.
+#[cfg(windows)]
 pub(crate) fn take_drops() -> Vec<(String, u64)> {
     let drops = DROPS.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut drops: Vec<(String, u64)> = drops.into_iter().flatten().collect();
@@ -1026,8 +603,6 @@ fn hand_out(
     #[cfg(windows)]
     let host = Arc::new(make::Pending::new(shaders.clone(), graphics));
     #[cfg(windows)]
-    known::note(host.key(), &shaders, host.graphics.as_deref());
-    #[cfg(windows)]
     make::early(&host);
     #[cfg(windows)]
     let builder = of_builder(&shaders);
@@ -1044,15 +619,9 @@ fn hand_out(
         #[cfg(windows)]
         host,
         #[cfg(windows)]
-        masked: OnceLock::new(),
-        #[cfg(windows)]
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
-        #[cfg(all(windows, feature = "diagnostics"))]
-        skip: std::sync::atomic::AtomicU8::new(0),
-        #[cfg(all(windows, feature = "diagnostics"))]
-        skip_try: std::sync::atomic::AtomicU8::new(0),
     });
     object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out)
 }
@@ -1221,13 +790,17 @@ static FUNCTIONS: Table<24> = {
 #[cfg(windows)]
 pub(crate) mod host;
 #[cfg(windows)]
-pub mod known;
-#[cfg(windows)]
 mod library;
+
+/// Host pipelines created and loaded from the library since the start
+/// (`crate::framelog`).
+#[cfg(windows)]
+pub(crate) fn frame_log_counts() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (library::MADE.load(Relaxed), library::LOADED.load(Relaxed))
+}
 #[cfg(windows)]
 mod make;
-#[cfg(windows)]
-pub(crate) mod places;
 
 /// Lets the pipeline library's mapped file go from memory when no pipeline
 /// has loaded for a while (`library::trim`); called by the host's sweep.
@@ -1254,106 +827,6 @@ pub fn use_pipeline_cache(dir: std::path::PathBuf) {
 #[cfg(windows)]
 pub fn save_pipeline_cache() {
     library::save(true);
-}
-
-/// Which stores [`stores_in_bound_views`] takes as declared at a bind (`LEONIDA_INDIRECT_BATCH=4`).
-#[cfg(all(test, windows))]
-mod bound_tests {
-    use leonida_shader::native::{ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource};
-
-    fn used(kind: ResourceType, root: RootType, at: u32) -> UsedResource {
-        UsedResource { kind, root, table_offset_dwords: at, lower_bound: 0, stride: 4, dwords: 4, user_data: 4, slot: 1 }
-    }
-
-    /// A compute program: constants in s[0:3], the second parameter (`root`) from s4, `code` and
-    /// an end.
-    fn program(root: RootType, used: Vec<UsedResource>, code: &[u32]) -> NativeProgram {
-        let param = |root, user_data, sgprs, slot| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot };
-        let words: Vec<u32> = code.iter().copied().chain([0xBF81_0000]).collect(); // s_endpgm
-        NativeProgram {
-            stage: HwStage::Cs,
-            wave64: false,
-            vgprs: 22,
-            layout: vec![param(RootType::Constants, 0, 4, 0), param(root, 4, if root == RootType::Table { 1 } else { 2 }, 1)],
-            used,
-            io: StageIo::Cs(ComputeIo { rsrc2: 5 << 1, threads: [32, 1, 1] }),
-            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
-        }
-    }
-
-    /// v[13:16] stored at 16 bytes a thread through the descriptor loaded from the table at byte
-    /// `at` (with s0 added: `computed`).
-    fn table_store(at: u32, computed: bool) -> Vec<u32> {
-        let soffset = if computed { 0 } else { 0x7D << 25 };
-        vec![
-            0xBE85_0380, // s_mov_b32 s5, 0
-            0xF408_0302,
-            soffset | at, // s_load_dwordx4 s[12:15], s[4:5], at (+ s0)
-            0x342A_0084, // v_lshlrev_b32 v21, 4, v0
-            0xE078_1000,
-            0x8003_0D15, // buffer_store_dwordx4 v[13:16], v21, s[12:15], 0 offen
-        ]
-    }
-
-    /// The same through a descriptor built around the root view in s[4:5].
-    const ROOT_STORE: [u32; 6] = [
-        0xBE86_03C1, // s_mov_b32 s6, -1
-        0xBE87_03FF,
-        0x0002_7FAC, // s_mov_b32 s7, 0x27fac
-        0x342A_0084, // v_lshlrev_b32 v21, 4, v0
-        0xE078_1000,
-        0x8001_0D15, // buffer_store_dwordx4 v[13:16], v21, s[4:7], 0 offen
-    ];
-
-    #[test]
-    fn stores_through_bound_views_are_told_from_the_others() {
-        use ResourceType::{Srv, Uav};
-        use RootType::{Descriptor, Table};
-        let yes = |p: NativeProgram| super::stores_in_bound_views(&p);
-        // Descriptor 1 of the table, the first of an entry of unordered access: declared at every bind.
-        assert!(yes(program(Table, vec![used(Srv, Table, 0), used(Uav, Table, 8)], &table_store(0x20, false))));
-        // The same entry named as read only: the bind declares nothing for it.
-        assert!(!yes(program(Table, vec![used(Srv, Table, 0), used(Srv, Table, 8)], &table_store(0x20, false))));
-        // Descriptor 2, inside a range that names only its first (1): not gone through.
-        assert!(!yes(program(Table, vec![used(Uav, Table, 8)], &table_store(0x40, false))));
-        // At an offset the program computes: any of the table's.
-        assert!(!yes(program(Table, vec![used(Uav, Table, 8)], &table_store(0x20, true))));
-        // Through a root view of unordered access: declared to the end of its copy.
-        assert!(yes(program(Descriptor, vec![used(Uav, Descriptor, 0)], &ROOT_STORE)));
-        assert!(!yes(program(Descriptor, vec![used(Srv, Descriptor, 0)], &ROOT_STORE)));
-        // A program that stores nothing.
-        assert!(yes(program(Table, vec![used(Uav, Table, 8)], &[0x342A_0084])));
-        // Code that does not decode.
-        assert!(!yes(program(Table, vec![used(Uav, Table, 8)], &[0xFFFF_FFFF])));
-        // Of a shader's programs, the one that stores must be the one the host binds by.
-        let bound = program(Table, vec![used(Srv, Table, 0), used(Uav, Table, 8)], &table_store(0x20, false));
-        assert!(super::bound_programs(std::slice::from_ref(&bound)));
-        assert!(!super::bound_programs(&[]));
-        let mut ps = bound.clone();
-        ps.stage = HwStage::Ps;
-        assert!(!super::bound_programs(&[bound.clone(), ps]), "a second storing program the host does not bind by");
-    }
-}
-
-#[cfg(test)]
-mod kept_tests {
-    /// A pipeline's skip answer is asked for once, whichever it is.
-    #[test]
-    fn an_answer_is_asked_for_once_and_kept() {
-        use std::sync::atomic::AtomicU8;
-        for answer in [false, true] {
-            let cell = AtomicU8::new(0);
-            let asked = std::cell::Cell::new(0);
-            for _ in 0..5 {
-                let got = super::kept_answer(&cell, || {
-                    asked.set(asked.get() + 1);
-                    answer
-                });
-                assert_eq!(got, answer);
-            }
-            assert_eq!(asked.get(), 1);
-        }
-    }
 }
 
 #[cfg(test)]

@@ -27,11 +27,7 @@ pub(crate) fn listed(n: u64) -> bool {
                 .filter_map(|f| f.trim().parse().ok())
                 .collect()
         })
-        .contains(&n)
-        || {
-            let first = KEY_FRAME.load(std::sync::atomic::Ordering::Relaxed);
-            first != u64::MAX && n >= first && n <= KEY_LAST.load(std::sync::atomic::Ordering::Relaxed).max(first)
-        };
+        .contains(&n);
     // `LEONIDA_CAPTURE_WORLD`: also the 2nd and the 6th frame after the first
     // one that ran 500 draws or more (a title's first 3D frames: their
     // numbers depend on how long the menus were shown), and the 30th and
@@ -62,6 +58,18 @@ pub(crate) fn listed(n: u64) -> bool {
 /// stays empty.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
+    // A frame shot (`crate::shot`) keeps every line of its frame.
+    if crate::shot::keeping_lines() {
+        let text = what();
+        crate::shot::line(list, &text);
+        return op_listed(list, move || text);
+    }
+    op_listed(list, what);
+}
+
+/// [`op`] for the frames [`listed`] and the lines before the world.
+#[cfg(feature = "diagnostics")]
+fn op_listed(list: usize, what: impl FnOnce() -> String) {
     use std::io::Write;
     let frame = crate::queue::presented() + 1;
     if !listed(frame) {
@@ -124,11 +132,21 @@ fn world_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("LEONIDA_CAPTURE_WORLD").is_some())
 }
 
-/// LOCAL: the frame F9 asked for ([`frame_drew`]); `u64::MAX`: none.
-static KEY_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-/// Leonida: the last frame of the run of frames asked for (a `dump` file
-/// that holds a number asks for that many in a row).
-static KEY_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Every how many world frames a picture is saved with
+/// `LEONIDA_CAPTURE_WORLD` (`LEONIDA_CAPTURE_WORLD_EVERY`, 8 unless said).
+///
+/// A saved frame is read back at once and written as a PNG inside the
+/// present: run 225's frame log has every saved frame of the cell at 371 ms
+/// against a usual 136 (the present's own copy and show 137 ms instead of
+/// 2, and 123 ms more waiting for the card). At every 8th frame that was
+/// the regular dip of every test run, and a fifth of its time. A run that
+/// measures speed asks for 64 or more.
+fn world_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("LEONIDA_CAPTURE_WORLD_EVERY").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(8)
+    })
+}
 
 /// The first frame that ran 500 draws or more (`LEONIDA_CAPTURE_WORLD`).
 static WORLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
@@ -136,43 +154,6 @@ static WORLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u
 /// At the present of `frame`: the draws run on the host so far.
 pub(crate) fn frame_drew(frame: u64, drawn: u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    // LOCAL: with a capture folder, F9 captures the next frame as a listed
-    // one (its picture, its ops and, with LEONIDA_DUMP_TARGETS=1, every
-    // target it drew): to catch a picture fault the moment it shows.
-    if folder().is_some() {
-        static WAS_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        // SAFETY: a plain query of the keyboard's state.
-        let down = unsafe {
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F9,
-            ))
-        } < 0;
-        if down && !WAS_DOWN.swap(true, Relaxed) {
-            KEY_FRAME.store(frame + 1, Relaxed);
-            KEY_LAST.store(frame + 1, Relaxed);
-            tracing::info!(frame = frame + 1, "F9: this frame is captured");
-        } else if !down {
-            WAS_DOWN.store(false, Relaxed);
-        }
-        // Leonida: a file named `dump` in the capture folder asks as F9 does,
-        // for a script whose window has no keyboard focus; it is removed as
-        // it is seen, so one file asks once. A number in it asks for that
-        // many frames in a row (at most 600): a fault that lasts one frame
-        // is caught with the frames around it, target by target.
-        if let Some(asked) = folder().map(|f| f.join("dump"))
-            && asked.exists()
-        {
-            let frames = std::fs::read_to_string(&asked)
-                .ok()
-                .and_then(|t| t.trim().parse::<u64>().ok())
-                .map_or(1, |n| n.clamp(1, 600));
-            if std::fs::remove_file(&asked).is_ok() {
-                KEY_FRAME.store(frame + 1, Relaxed);
-                KEY_LAST.store(frame + frames, Relaxed);
-                tracing::info!(first = frame + 1, frames, "a dump file: these frames are captured");
-            }
-        }
-    }
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let before = LAST.swap(drawn, Relaxed);
     if world_on()
@@ -198,28 +179,8 @@ pub(crate) fn wanted(n: u64) -> bool {
     // cutscene (its shots do not fall on the same frame numbers from run to
     // run, so single frames cannot be compared between runs).
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
-    let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(8);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world || recording(n))
-}
-
-/// Leonida: every presented frame is saved while a file named `rec` is in
-/// the capture folder (a script makes it while it holds the movement keys,
-/// and removes it after). Looked for once per frame number, so a frame
-/// asked about twice gets one answer.
-pub(crate) fn recording(n: u64) -> bool {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    static ASKED: AtomicU64 = AtomicU64::new(u64::MAX);
-    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(folder) = folder() else { return false };
-    // `LEONIDA_CAPTURE_ALL=1`: every frame for as long as the title runs.
-    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ALL.get_or_init(|| std::env::var_os("LEONIDA_CAPTURE_ALL").is_some_and(|v| v == "1")) {
-        return true;
-    }
-    if ASKED.swap(n, Relaxed) != n {
-        ON.store(folder.join("rec").exists(), Relaxed);
-    }
-    ON.load(Relaxed)
+    let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(world_every());
+    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
 }
 
 /// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.
@@ -245,7 +206,17 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
             }
         }
     }
-    let png = encode(w, h, &raw);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend(w.to_be_bytes());
+    header.extend(h.to_be_bytes());
+    header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
+    chunk(&mut png, b"IHDR", &header);
+    let mut compressed = vec![0u8; zlib_rs::compress_bound(raw.len())];
+    let (idat, rc) = zlib_rs::compress_slice(&mut compressed, &raw, zlib_rs::DeflateConfig::new(3));
+    debug_assert_eq!(rc, zlib_rs::ReturnCode::Ok);
+    chunk(&mut png, b"IDAT", idat);
+    chunk(&mut png, b"IEND", &[]);
     let path = folder.join(format!("{name}.png"));
     match std::fs::write(&path, png) {
         Ok(()) => tracing::info!(path = %path.display(), "frame saved"),
@@ -253,19 +224,10 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
     }
 }
 
-/// A PNG of `width * height` pixels of 8-bit RGB.
-pub(crate) fn png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
-    let row = width as usize * 3;
-    let mut raw = Vec::with_capacity((row + 1) * height as usize);
-    for line in rgb.chunks_exact(row.max(1)) {
-        raw.push(0);
-        raw.extend_from_slice(line);
-    }
-    encode(width, height, &raw)
-}
-
-/// A PNG of rows of RGB, each behind its filter byte.
-fn encode(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
+/// A PNG of `w` by `h` 8-bit RGB pixels; `raw` is its rows, each after a
+/// filter byte 0 (for `crate::shot`, whose pictures have names and sizes
+/// of their own).
+pub(crate) fn png_rgb(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut header = Vec::new();
     header.extend(w.to_be_bytes());
@@ -312,7 +274,7 @@ pub(crate) fn read_back(
 
 /// As [`read_back`], of subresource `sub` (the stencil plane of a
 /// one-level, one-slice depth-stencil texture is subresource 1).
-fn read_back_of(
+pub(crate) fn read_back_of(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     texture: &ID3D12Resource,
@@ -365,7 +327,6 @@ fn read_back_of(
             )
             .ok()?;
         let buffer = buffer?;
-        crate::census::made(&buffer, "read-back buffers of captures");
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&buffer),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -409,14 +370,7 @@ pub(crate) fn save_read_back(
         }
         let len = f.RowPitch as usize * f.Height as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
-        if recording(frame) {
-            // Leonida: while recording every frame, the bytes are copied out
-            // and encoded on a thread of their own; the present goes on.
-            let (owned, w, h, pitch) = (rows.to_vec(), f.Width, f.Height, f.RowPitch as usize);
-            std::thread::spawn(move || save(frame, w, h, pitch, bgra, &owned));
-        } else {
-            save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
-        }
+        save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
         buffer.Unmap(0, None);
     }
 }
@@ -433,7 +387,7 @@ static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::Hos
 
 fn dump_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| folder().is_some() && crate::switch::on("LEONIDA_DUMP_TARGETS"))
+    *ON.get_or_init(|| folder().is_some() && std::env::var_os("LEONIDA_DUMP_TARGETS").is_some())
 }
 
 /// Notes a title texture the frame being built renders to or writes.
@@ -550,200 +504,6 @@ fn dump_one(
     }
 }
 
-/// With `LEONIDA_DUMP_VOLUMES` set (and `LEONIDA_CAPTURE=<folder>`): the first
-/// time each 33x33x33 or 64x64x64 R16G16B16A16_FLOAT 3D texture is sampled
-/// by a list, and again [`VOLUME_AGAIN`] frames later, its texels are read
-/// back at that frame's present and saved as raw little-endian half floats
-/// (RGBA, x fastest, then y, then z) to
-/// `volume-<w>x<h>x<d>-<frame>-<n>.bin`, with one log line of statistics
-/// ([`VolumeStats`]; `tools/volume_stats.py` prints the same of a file).
-/// Colour-grading tables are such volumes: a table whose neighbouring
-/// entries are equal in runs posterizes whatever it grades.
-const VOLUME_AGAIN: u64 = 600;
-
-struct Volume {
-    resource: usize,
-    copy: std::sync::Arc<crate::resource::HostTexture>,
-    n: usize,
-    first: Option<u64>,
-    again: bool,
-}
-
-static VOLUMES: std::sync::Mutex<Vec<Volume>> = std::sync::Mutex::new(Vec::new());
-
-fn volumes_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| folder().is_some() && crate::switch::on("LEONIDA_DUMP_VOLUMES"))
-}
-
-/// Whether a texture of this description is one of the colour tables.
-fn is_table(d: &D3D12_RESOURCE_DESC) -> bool {
-    d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
-        && d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-        && d.Width == u64::from(d.Height)
-        && u32::from(d.DepthOrArraySize) == d.Height
-        && matches!(d.Height, 33 | 64)
-}
-
-/// Notes a title texture a list is about to sample.
-pub(crate) fn note_volume(resource: crate::object::This) {
-    if resource.is_null() || !volumes_on() {
-        return;
-    }
-    let Some(copy) = crate::resource::host_copy(resource) else { return };
-    // SAFETY: a live resource.
-    if !is_table(&unsafe { copy.texture.GetDesc() }) {
-        return;
-    }
-    let mut volumes = VOLUMES.lock().unwrap_or_else(|e| e.into_inner());
-    if volumes.iter().any(|v| v.resource == resource as usize && v.copy.serial == copy.serial) {
-        return;
-    }
-    let n = volumes.len();
-    volumes.push(Volume { resource: resource as usize, copy, n, first: None, again: false });
-}
-
-/// At the present of frame `frame`: saves the volumes noted, and those first
-/// saved [`VOLUME_AGAIN`] frames ago.
-pub(crate) fn dump_volumes(frame: u64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    if !volumes_on() {
-        return;
-    }
-    let due: Vec<_> = {
-        let mut volumes = VOLUMES.lock().unwrap_or_else(|e| e.into_inner());
-        volumes
-            .iter_mut()
-            .filter_map(|v| {
-                match v.first {
-                    None => v.first = Some(frame),
-                    Some(first) if !v.again && frame >= first + VOLUME_AGAIN => v.again = true,
-                    _ => return None,
-                }
-                Some((v.n, v.resource, v.copy.clone()))
-            })
-            .collect()
-    };
-    if due.is_empty() {
-        return;
-    }
-    crate::queue::before_sync();
-    let Some(host) = crate::host::host() else { return };
-    for (n, resource, copy) in due {
-        let texture = &copy.texture;
-        // SAFETY: a live resource.
-        let d = unsafe { texture.GetDesc() };
-        let state = D3D12_RESOURCE_STATES(crate::host::legal_state(texture, copy.state.load(Relaxed)) as i32);
-        let Ok(list) = host.new_list() else { continue };
-        let to = D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: an open list of ours and a live texture.
-        let read = unsafe {
-            if state != to {
-                list.list.ResourceBarrier(&[crate::host::transition(texture, state, to)]);
-            }
-            let read = read_back(&host.device, &list.list, texture);
-            if state != to {
-                list.list.ResourceBarrier(&[crate::host::transition(texture, to, state)]);
-            }
-            read
-        };
-        list.close();
-        host.execute(&[&list]);
-        let Some((buffer, footprint)) = read else { continue };
-        let f = footprint.Footprint;
-        let (w, h, depth) = (f.Width as usize, f.Height as usize, f.Depth as usize);
-        let pitch = f.RowPitch as usize;
-        let mut data = std::ptr::null_mut();
-        // SAFETY: the copy finished; the mapping spans every row of every slice.
-        unsafe {
-            if buffer.Map(0, None, Some(&mut data)).is_err() {
-                continue;
-            }
-            let rows = std::slice::from_raw_parts(data.cast::<u8>(), pitch * h * depth);
-            let mut halves = Vec::with_capacity(w * h * depth * 4);
-            for z in 0..depth {
-                for y in 0..h {
-                    let row = &rows[(z * h + y) * pitch..][..w * 8];
-                    halves.extend(row.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])));
-                }
-            }
-            buffer.Unmap(0, None);
-            let stats = VolumeStats::of(&halves, w, h, depth);
-            if let Some(folder) = folder() {
-                let path = folder.join(format!("volume-{w}x{h}x{depth}-{frame}-{n}.bin"));
-                let bytes: Vec<u8> = halves.iter().flat_map(|v| v.to_le_bytes()).collect();
-                match std::fs::write(&path, bytes) {
-                    Ok(()) => tracing::info!(path = %path.display(), "volume saved"),
-                    Err(e) => tracing::warn!(error = %e, path = %path.display(), "volume not saved"),
-                }
-            }
-            tracing::info!(
-                frame,
-                n,
-                ?resource,
-                width = w,
-                height = h,
-                depth,
-                state = copy.state.load(Relaxed),
-                flags = d.Flags.0,
-                distinct = stats.distinct,
-                texels = stats.texels,
-                zero = stats.zero,
-                equal_x = stats.equal[0],
-                equal_y = stats.equal[1],
-                equal_z = stats.equal[2],
-                stepped = ?stats.stepped(),
-                "volume read back (distinct texels, share of equal neighbour pairs per axis)"
-            );
-        }
-    }
-}
-
-/// What a volume of RGBA half floats (x fastest) holds.
-#[derive(Debug, PartialEq)]
-pub(crate) struct VolumeStats {
-    pub(crate) texels: usize,
-    pub(crate) distinct: usize,
-    /// Texels whose four halves are all +0.
-    pub(crate) zero: usize,
-    /// For x, y and z: the share of neighbour pairs that are bit-for-bit equal.
-    pub(crate) equal: [f64; 3],
-}
-
-impl VolumeStats {
-    pub(crate) fn of(halves: &[u16], w: usize, h: usize, d: usize) -> VolumeStats {
-        let texel = |i: usize| -> [u16; 4] { halves[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]) };
-        let texels = w * h * d;
-        let mut seen = std::collections::HashSet::new();
-        let mut zero = 0;
-        for i in 0..texels {
-            let t = texel(i);
-            zero += usize::from(t == [0; 4]);
-            seen.insert(t);
-        }
-        let strides = [1, w, w * h];
-        let dims = [w, h, d];
-        let mut equal = [0.0; 3];
-        for axis in 0..3 {
-            let (mut pairs, mut same) = (0usize, 0usize);
-            for i in 0..texels {
-                let at = [i % w, i / w % h, i / (w * h)];
-                if at[axis] + 1 < dims[axis] {
-                    pairs += 1;
-                    same += usize::from(texel(i) == texel(i + strides[axis]));
-                }
-            }
-            equal[axis] = if pairs == 0 { 0.0 } else { same as f64 / pairs as f64 };
-        }
-        VolumeStats { texels, distinct: seen.len(), zero, equal }
-    }
-
-    /// Whether an axis has runs of equal neighbours (over a tenth of its pairs).
-    pub(crate) fn stepped(&self) -> [bool; 3] {
-        self.equal.map(|e| e > 0.1)
-    }
-}
-
 /// Logs which values a stencil plane read back by [`read_back_of`] holds
 /// (the most common first), how many texels have each of its bits, and the
 /// box of the texels with bit 3 (0x08).
@@ -830,7 +590,7 @@ fn small_float(bits: u32, man: u32) -> f32 {
 /// as channel values scaled so the largest finite one is white (single
 /// channels: lowest black, highest white, as grey). `None` for formats not
 /// handled.
-fn to_rgba(format: u32, w: usize, h: usize, pitch: usize, rows: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn to_rgba(format: u32, w: usize, h: usize, pitch: usize, rows: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(w * h * 4);
     let px = |x: usize, y: usize, n: usize| &rows[y * pitch + x * n..][..n];
     let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[2 * i], b[2 * i + 1]]);
@@ -1033,7 +793,6 @@ pub(crate) fn probe(
             )
             .ok()?;
         let buffer = buffer?;
-        crate::census::made(&buffer, "read-back buffers of captures");
         for i in 0..GRID * GRID {
             let (x, y) = (
                 (2 * (i % GRID) + 1) * d.Width as u32 / (2 * GRID),
@@ -1113,22 +872,6 @@ pub(crate) fn recent_levels() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn volume_stats_tell_a_stepped_table_from_a_smooth_one() {
-        use super::VolumeStats;
-        let (w, h, d) = (4, 3, 2);
-        let smooth: Vec<u16> = (0..w * h * d).flat_map(|i| [i as u16 + 1, 1, 2, 3]).collect();
-        let s = VolumeStats::of(&smooth, w, h, d);
-        assert_eq!((s.texels, s.distinct, s.zero), (24, 24, 0));
-        assert_eq!(s.stepped(), [false; 3]);
-        // Rows of [a a b b], each row different: x pairs 2 of 3 equal.
-        let stepped: Vec<u16> = (0..w * h * d).flat_map(|i| [((i % w) / 2 + i / w * 10) as u16, 0, 0, 0]).collect();
-        let s = VolumeStats::of(&stepped, w, h, d);
-        assert!((s.equal[0] - 2.0 / 3.0).abs() < 1e-9);
-        assert_eq!(s.equal[1], 0.0);
-        assert_eq!(s.stepped(), [true, false, false]);
-    }
-
     #[test]
     fn crc_matches_the_png_check_value() {
         assert_eq!(super::crc32(b"IEND"), 0xae42_6082);

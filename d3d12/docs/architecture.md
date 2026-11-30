@@ -35,7 +35,7 @@ Converting them ahead of time from files is only a warm-up.
 | `leonida-hle` | console API implementations, host pass-through policy |
 | `leonida-gpu` | D3D12.X objects, command lists and GPU memory → host D3D12 |
 | `leonida-shader` | Xbox shader containers → host shaders |
-| `leonida-formats` | the GPU's texture layouts (sizes, tiling, detiling), BCPack, audio codecs |
+| `leonida-formats` | the GPU's texture layouts (sizes, tiling, detiling), audio codecs; planned: BCPack |
 | `leonida-pipeline` | converter trait, content-addressed cache |
 | `leonida-game` | the title-specific formats, build identities, hooks |
 | `apps/leonida` | command-line front end |
@@ -97,8 +97,3 @@ the lanes take, from structurisation), and accessed with a non-uniform heap
 index in one pass. `leonida translate`
 runs every shader it finds (containers, SGD5 files) through these and
 lists what they cannot handle yet.
-
-A compute program of one console wave of 32 lanes and no group barrier can be translated to a host
-group of several console groups (`LEONIDA_GROUP_PACK`; see `findings.md`, "Group packing"). The
-host divides its dispatches by the packing, direct and indirect, and tells the program the
-console's grid in root constants.

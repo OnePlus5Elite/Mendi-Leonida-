@@ -1,10 +1,8 @@
 # Ray tracing in this fork: what the title does and what has been built
 
-Status, 2026-11-25, midday: **with `LEONIDA_BVH_BUILDER=1` rooms get their
-indirect light** (runs light-10, light-11, n19), for some 40 ms more of the
-card's time a frame (the dorm: 75 of 90 ms busy against 34 of 64). Off by
-default. **`LEONIDA_AMBIENT=1`** puts an estimate of that light in its place
-for next to nothing (below).
+Status, 2026-11-25: **nothing is lit by ray tracing yet.** Most of the
+machinery translates and is unit-tested; it has not yet run end to end in the
+game. Everything here is off by default.
 
 ## What the title does
 
@@ -37,11 +35,14 @@ shaders and emulates the one instruction.
 
 ## What this fork adds
 
-1. **The builder programs translate** (all 52, with host pipelines on the RX
-   7900 XTX; the title creates 53 such pipelines). They pass buffer addresses in a spilled parameter table
-   rather than in descriptors. Added: the spilled user-data table, root
-   unordered-access views (translator and host binding), byte and 16-bit buffer
-   accesses, and several control-flow shapes.
+1. **The builder programs translate** (all 52). They pass buffer addresses in
+   a spilled parameter table rather than in descriptors. Added: the spilled
+   user-data table, root unordered-access views (translator and host binding),
+   byte and 16-bit buffer accesses, and several control-flow shapes. On a GPU
+   with 32-lane waves, three of them (prefix sums over groups of 256 and 512
+   threads, whose 64-lane waves read lanes across their halves) run in the
+   paired form: one host wave for each console wave, each thread two of its
+   lanes.
 2. **Title memory by raw address from shaders.** A directory with one entry per
    64 KiB of title address space leads a shader to the layer's host copy of
    that memory; loads, stores, atomic add/sub and float min/max go through it.
@@ -63,107 +64,22 @@ shaders and emulates the one instruction.
    partly working builder wrote garbage bounds into title memory and crashed
    the title.
 
-## The structures (from dumps of the arenas, `LEONIDA_MEMORY_DUMP`)
-
-- Header, 64 bytes: dword 0 the version 6 in the low half and marks in the high
-  (0x8000 bottom level, 0x4 compacted, 0x2 rehydrated, 0x100 still packed),
-  dword 1 the size in 64-byte nodes, 3 the number of elements, 4-9 the bounds,
-  10 the offset of the box nodes, 12 the root's node pointer, 13 the offset of
-  the elements, 14 the offset of the parent table (from the header; the static
-  ones' index counts the leaves too, so it is negative).
-- An instance is 128 bytes at the top level's offset 13: a 3x4 matrix in dwords
-  0-11, id and mask, flags, the root pointer (bit 30 set for static ones), the
-  bottom level's address in 256-byte units.
-- The static world's structures are shipped **packed ("dehydrated")** and
-  unpacked in place, once, by DecompressHeader, Box32/Box16Rehydration and
-  LeafRehydration when they have been streamed in (3,000 in the opening).
-- Dynamic ones are built, their compacted size read back by the title from a
-  small buffer, and copied to a place of that size.
-
-## How title memory by address is held (`memory.rs`)
-
-Pages of 64 KiB in arenas on the card, whole title buffers in their own copies,
-pages with small title buffers as windows of title memory. The module's
-comment has the rules. In short: what the builder stores stays on the card
-(only small title buffers it was given to write come back); a packed structure
-goes up whole when the builder comes to it; title buffers take its stores only
-after it was given them as an unordered access view.
-
-| variable | does |
-|---|---|
-| `LEONIDA_BVH_BUILDER=1` | the builder's stages run |
-| `LEONIDA_BVH_FENCES=0` | no fences around the builder's buffer atomics (beloooo's 72e748ea has them too) |
-| `LEONIDA_BVH_SIZES_WAIT=1` | submissions that ask for structures' sizes are waited for (off: no help, slow) |
-| `LEONIDA_BVH_BOUNDS=0` | the builder's accesses are not bounded |
-| `LEONIDA_BVH_TRACE=1` | logs what sizes are asked, when they came, and the copies (diagnostics) |
-| `LEONIDA_BVH_QUARANTINE=1` | nothing it stores comes back to title memory |
-| `LEONIDA_MEMORY_CARD_MB` | the most of it on the card (4096) |
-| `LEONIDA_MEMORY_DUMP=<folder>` | a file `go` there writes the arenas out (diagnostics) |
-| `LEONIDA_UPLOAD_LOW=0`, `LEONIDA_LENT_HEAP=0` | lists' upload memory above 2^40, no view heap for lists without one, as before |
-
-Every ten seconds the log has a line "title memory by address: ..." with pages,
-dispatches, faults and what came.
-
 ## Known gaps
 
-- Dynamic structures overlap each other (8 of 65 good in run light-10, 48 of
-  275 in light-15). Part of the cause, run light-11's trace (`LEONIDA_BVH_TRACE=1`): the title asks for a new
-  structure's compacted size, reads it one or two frames later without looking
-  whether it is there, takes memory of that size and has the structure copied
-  into it. Our submissions land up to two frames late; the title read what the
-  slot held before, another structure's size, and the copy wrote over the
-  neighbours. Waiting for a submission that asks (`LEONIDA_BVH_SIZES_WAIT=1`)
-  did not mend it and costs some 20 ms a frame (light-15): the title asks in
-  every frame, and what it read was as old as before. Open.
-- What a structure that was written over says of its size sent the builder's
-  copy of it through gigabytes of other structures; bounded now
-  (`LEONIDA_BVH_BOUNDS`). Pages touched that are not there: 2,500 a frame
-  before, 90 after (the dorm).
-- The card's time in the dorm with the builder (timing run light-13, title's
-  commands 84 ms): `CopyForBVHUpdate` 13.3 ms in 63 dispatches (before the
-  bound), traces 24 ms (`RaytraceVBuffer` 7.9, screen probes 6.4, irradiance
-  cache 3.5, primary probes 2.3, shadows 1.6).
-- Captures made on 2026-11-25 (builder on or off) hang the card in a replay
-  (cause unknown; do not try).
-- Five shadow-mask trace programs do not translate (a structure's address out
-  of a descriptor picked from the heap by a computed index: the host would have
-  to give a table of addresses by slot). The title did not create them in any
-  run so far.
-- An access to a page that is not there is lost (a read gives zero, a store is
-  dropped).
+- With `LEONIDA_BVH_BUILDER=1` the builder is not usable yet. Until the
+  paired form, three of its programs did not translate on a 32-lane GPU,
+  which kept it off; every builder pipeline is now created offline
+  (`leonida translate --pipelines` with `LEONIDA_HOST_MAX_WAVE=32`). Switched
+  on in game runs on an RTX 5090, with or without `LEONIDA_BVH_QUARANTINE=1`,
+  the title crashed about 80 s into the gameplay, reading a pointer of all
+  ones.
+- Five shadow-mask trace programs do not translate yet.
+- An access to a title page that has no host copy is lost (a read gives zero, a
+  store is dropped).
 - Not publicly documented, and assumed: the instruction's rounding, the order
   of two boxes entered at the same distance, and the result for a ray exactly
   through an edge.
-
-## Without rays: the stand-in (`crates/leonida-gpu/src/ambient.rs`)
-
-Without structures every ray misses. The title's program that resolves the
-diffuse light of its screen probes (`CS_ScreenProbes_TemporalResolve_*`, list
-184 of a frame) then leaves the sky's light outdoors, nothing indoors, and in
-blocks of tiles what the probes' memory held. `LEONIDA_AMBIENT=<share>` raises
-it to an estimate right after that program: the title keeps, for its own screen
-traces, the light visible surfaces send out (`CS_CacheScreenSpaceRadiance`,
-1280x720, the frame before); its mean in 64x36 cells is gathered at 160x90
-points, each cell weighted by the share of the surroundings it covers, as a
-directional value; each pixel takes it between the points by depth, with its
-normal and a shade in creases. So level and tint follow the hour, the room and
-its lamps. What the program left counts up to four times the estimate.
-
-Where it can be put, and the crease shade, are beloooo's (VIctory-Belobug-AMD
-06031237, 4f45ab88, cd9f78ce); `LEONIDA_AMBIENT=constant:<level>` is that
-fork's constant.
-
-| variable | does |
-|---|---|
-| `LEONIDA_AMBIENT=<share>` | the estimate, 1 all of it (unset: the title's own) |
-| `LEONIDA_AMBIENT=constant:<level>` | the same light everywhere |
-| `LEONIDA_AMBIENT_SHADE=<strength>,<metres>` | the creases (1,0.6) |
-| `LEONIDA_AMBIENT_AIR=<multiple>` | what the air scatters is bounded by a multiple of the light around (off: the brown veil in the day room stays with it, light-14) |
-| `LEONIDA_AMBIENT_TRUE_DEPTH=1` | the resolve's depth is looked for at table offset 688 first (off: 464 alone). edsuuu/VI-BR-PORT 783b2e1 read off `CS_ScreenProbes_TemporalResolve_ReflectiveCaustics` (`34fb51b8a0312e82`) that 464 is its stencil plane and 688 its depth. Not tried in the game |
-| (always) | where the view at 464 is the stencil plane, the depth plane of the same texture that the same dispatch reads elsewhere is taken (TaynanGT's 292adb5a8 in Fayberr/Victory-United). Before it, every run of 2026-11-27 07:27 on logged "missing depth SRV" for the resolve and never ran its stand-in: rooms lit by bounced light (Jason's house, every interior away from windows and lamps) kept the title's ray-less black |
-| `LEONIDA_AMBIENT_FLOOR=<level>` | the estimate is at least that warm fill, shaded in creases (unset or 0: no floor). DoubleGhosty/cool_fox 98c3333 (`VICTORY_AMBIENT_FLOOR`, 0.4) |
-
-It is off while the builder runs.
+- Cost on the GPU is unmeasured.
 
 ## Where to look
 

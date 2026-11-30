@@ -266,10 +266,11 @@ class Launcher:
         rows = []
         game = settings["game_dir"].strip()
         if core.game_exe_present(game):
-            rows.append({"id": "game", "state": "ok", "title": "Game folder", "detail": core.EXPECTED_EXE + " found"})
+            rows.append({"id": "game", "state": "ok", "title": "Game folder",
+                         "detail": core.game_exe_name(game) + " found"})
         else:
             rows.append({"id": "game", "state": "todo", "title": "Game folder", "go": "#settings", "action": "Choose",
-                         "detail": f"No {core.EXPECTED_EXE} in this folder" if game else "Not chosen yet"})
+                         "detail": "No launch executable in this folder" if game else "Not chosen yet"})
         data = core.data_root(settings)
         rows.append({"id": "data", "state": "ok", "title": "Data folder",
                      "detail": data if os.path.isdir(data) else data + " (made at the first start)"})
@@ -277,17 +278,21 @@ class Launcher:
         rows.append({"id": "saves", "state": "ok", "title": "Progress folder",
                      "detail": progress if os.path.isdir(progress) else progress + " (made at the first start)"})
         if core.WINDOWS:
-            runtime = os.path.join(self.repo, "d3d12", "target", "diag", "leonida.exe")
+            runtime = os.path.join(self.repo, "d3d12", "target", "release", "leonida.exe")
             built = {"id": "runtime", "state": "ok", "title": "Runtime", "detail": "leonida.exe is built"}
             missing = {"id": "runtime", "state": "todo", "title": "Runtime", "go": "#tools", "action": "Build",
                        "detail": "Not built yet: the first start builds it (minutes)"}
             rows.append(built if os.path.isfile(runtime) else missing)
-            dlss = os.path.join(self.repo, "d3d12", "nvidia-sdk", "DLSS", "lib", "Windows_x86_64", "rel",
-                                "nvngx_dlss.dll")
-            fetched = {"id": "dlss", "state": "ok", "title": "NVIDIA's DLSS files", "detail": "Fetched"}
-            absent = {"id": "dlss", "state": "todo", "title": "NVIDIA's DLSS files", "go": "#tools", "action": "Fetch",
-                      "detail": "Not fetched: about 70 MB from NVIDIA's GitHub"}
-            rows.append(fetched if os.path.isfile(dlss) else absent)
+            profile = os.path.join(self.repo, "d3d12", "scripts", "play-nvidia-8gb.ps1")
+            try:
+                with open(profile, encoding="utf-8") as source:
+                    text = source.read()
+                configured = "LEONIDA_TEXTURE_DROP_MIPS" in text and "LEONIDA_COPY_PLAIN" in text
+            except OSError:
+                configured = False
+            rows.append({"id": "profile", "state": "ok" if configured else "todo", "title": "8 GB profile",
+                         "detail": "NVIDIA Wave32 settings are in the start script" if configured
+                         else "scripts/play-nvidia-8gb.ps1 is missing"})
         else:
             runtime = os.path.join(self.repo, "scripts", "leonida.exe")
             rows.append({"id": "runtime", "state": "ok" if os.path.isfile(runtime) else "todo", "title": "Runtime",
@@ -417,7 +422,7 @@ class Launcher:
     def play(self) -> str:
         settings = self.settings()
         if not core.game_exe_present(settings["game_dir"].strip()):
-            return f"Choose the game folder in Settings first: the folder with {core.EXPECTED_EXE}."
+            return "Choose the game folder in Settings first: it needs a launch executable."
         return self.start("play", core.play_command(settings, repo=self.repo))
 
     def stop(self) -> str:

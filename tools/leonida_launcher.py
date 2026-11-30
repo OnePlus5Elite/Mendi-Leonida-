@@ -17,6 +17,7 @@ The pure parts (settings, the command line, the mod list) have no Tkinter in the
 """
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
 import os
@@ -30,6 +31,9 @@ import threading
 import time
 
 EXPECTED_EXE = "game_scarlett_master.exe"
+SKIP_EXE = ("unins000.exe", "setup.exe", "dxsetup.exe", "steam.exe", "vcredist*.exe", "dotnet*.exe",
+            "crashreport*.exe", "crashhandler*.exe", "launcher*.exe", "uninstall*.exe",
+            "epic*.exe", "galaxy*.exe", "unitycrashhandler*.exe")
 WINDOWS = os.name == "nt"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -119,8 +123,44 @@ def save_settings(settings: dict, path: str | None = None) -> None:
         f.write("\n")
 
 
+def game_exe(folder: str) -> str | None:
+    folder = (folder or "").strip()
+    if not folder:
+        return None
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if os.path.isfile(folder):
+        return folder if folder.lower().endswith(".exe") else None
+    if not os.path.isdir(folder):
+        return None
+    first = os.path.join(folder, EXPECTED_EXE)
+    if os.path.isfile(first):
+        return first
+    found = []
+    for root, _dirs, files in os.walk(folder):
+        for name in files:
+            if not name.lower().endswith(".exe"):
+                continue
+            if any(fnmatch.fnmatch(name.lower(), pattern) for pattern in SKIP_EXE):
+                continue
+            found.append(os.path.join(root, name))
+    if not found:
+        return None
+    manifests = [p for p in found if os.path.isfile(os.path.join(os.path.dirname(p), "MicrosoftGame.config"))]
+    if manifests:
+        found = manifests
+    named = [p for p in found if re.search(r"scarlett|gta|game", os.path.basename(p), re.I)]
+    if named:
+        found = named
+    return max(found, key=lambda p: os.path.getsize(p))
+
+
 def game_exe_present(folder: str) -> bool:
-    return bool(folder) and os.path.isfile(os.path.join(folder, EXPECTED_EXE))
+    return game_exe(folder) is not None
+
+
+def game_exe_name(folder: str) -> str:
+    path = game_exe(folder)
+    return os.path.basename(path) if path else ""
 
 
 def mods_dir_of(settings: dict) -> str:
@@ -181,19 +221,22 @@ def play_command(settings: dict, repo: str = REPO, windows: bool = WINDOWS) -> l
             command += ["-Saves", settings["saves_dir"].strip()]
         return command + switch_args(settings)
     # scripts/play-linux.sh takes the executable and --series-x; the other options are Windows launcher switches.
-    command = ["sh", os.path.join(repo, "scripts", "play-linux.sh"), os.path.join(game, EXPECTED_EXE)]
+    found = game_exe(game)
+    if not found:
+        raise ValueError("No launch executable found in the game folder.")
+    command = ["sh", os.path.join(repo, "scripts", "play-linux.sh"), found]
     if settings["series_x"]:
         command.append("--series-x")
     return command
 
 
 def tool_command(name: str, repo: str = REPO, windows: bool = WINDOWS) -> list[str]:
-    """The command of a Tools button: `get_dlss` or `build`. Both are Windows scripts."""
+    """The command of a Tools button: `build` is the only Windows script left."""
     if not windows:
         raise ValueError("This tool is a Windows script; on Linux see docs/linux.md.")
     runtime = os.path.join(repo, "d3d12")
     if name == "get_dlss":
-        return ["cmd", "/c", os.path.join(runtime, "Get-NVIDIA-DLSS.cmd")]
+        raise ValueError("This fork does not use DLSS files.")
     if name == "build":
         return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                 os.path.join(runtime, "scripts", "build-nvidia.ps1")]
@@ -580,7 +623,7 @@ def run_gui() -> int:
                 return
             self.collect_settings()
             if not game_exe_present(self.settings["game_dir"]):
-                messagebox.showwarning("Game folder", f"{EXPECTED_EXE} is not in the game folder.\n"
+                messagebox.showwarning("Game folder", "No launch executable was found in the game folder.\n"
                                        "Choose the folder of your own copy in Settings.")
                 self.show("Settings")
                 return
@@ -677,7 +720,7 @@ def run_gui() -> int:
             ttk.Label(inner, text="Settings", font=("Segoe UI", 20, "bold")).grid(row=0, column=0, columnspan=3,
                                                                                     sticky="w")
             self.folder_row(inner, 1, "Game folder", "game_dir",
-                            f"The folder of your own copy, the one with {EXPECTED_EXE}.")
+                            "The folder of your own copy; its launch executable is found automatically.")
             self.game_check = tk.StringVar()
             ttk.Label(inner, textvariable=self.game_check).grid(row=3, column=1, sticky="w", padx=8)
             self.vars["game_dir"].trace_add("write", lambda *_: self.check_game())
@@ -732,9 +775,9 @@ def run_gui() -> int:
             if not folder:
                 self.game_check.set("")
             elif game_exe_present(folder):
-                self.game_check.set(f"Found {EXPECTED_EXE}.")
+                self.game_check.set(f"Found {game_exe_name(folder)}.")
             else:
-                self.game_check.set(f"{EXPECTED_EXE} is not in this folder.")
+                self.game_check.set("No launch executable found in this folder.")
 
         def collect_settings(self):
             for key, var in self.vars.items():
@@ -1032,9 +1075,7 @@ def run_gui() -> int:
             inner.grid(row=0, column=0, sticky="nsew")
             ttk.Label(inner, text="Tools", font=("Segoe UI", 20, "bold")).grid(row=0, column=0, columnspan=2,
                                                                                 sticky="w", pady=(0, 10))
-            items = (("Fetch NVIDIA DLSS files", "Downloads about 70 MB from NVIDIA's GitHub, once.",
-                      self.fetch_dlss),
-                     ("Rebuild the runtime", "d3d12\\scripts\\build-nvidia.ps1 (a few minutes).", self.rebuild),
+            items = (("Rebuild the runtime", "d3d12\\scripts\\build-nvidia.ps1 (a few minutes).", self.rebuild),
                      ("Open the logs folder", logs_dir(), lambda: self.open(logs_dir())),
                      ("Open the screenshots folder", "The F4 menu's screenshots, else the F9 captures.",
                       self.open_screenshots))
@@ -1042,13 +1083,6 @@ def run_gui() -> int:
                 ttk.Button(inner, text=title, command=command, width=28).grid(row=row, column=0, sticky="w",
                                                                               pady=6)
                 ttk.Label(inner, text=note, style="Muted.TLabel").grid(row=row, column=1, sticky="w", padx=14)
-
-        def fetch_dlss(self):
-            if not messagebox.askokcancel("Fetch NVIDIA DLSS files",
-                                          "This downloads about 70 MB from NVIDIA's GitHub "
-                                          "(DLSS and Streamline, under NVIDIA's own licences).\n\nContinue?"):
-                return
-            self.run_tool("get_dlss", "the DLSS download")
 
         def rebuild(self):
             self.run_tool("build", "the runtime build")

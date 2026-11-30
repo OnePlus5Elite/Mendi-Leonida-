@@ -1,611 +1,559 @@
-# Leonida D3D12 runtime
+# Leonida — NVIDIA 8 GB (Wave32) Fork
 
-This is Leonida's Direct3D 12 runtime: it builds as `leonida.exe`, takes `LEONIDA_*` settings (older `VICTORY_*` names
-still work) and is launched by Leonida's `scripts/play-d3d12.ps1` on Windows and `scripts/play-linux.sh` on Linux
-(with VKD3D-Proton bundled, `docs/linux.md`).
+A fork of [fxceless/leonida-fork](https://github.com/fxceless/victory-fork) (itself a fork of [Leonida](https://github.com/Marvisak/VIctory)), tuned for **8 GB NVIDIA GeForce (32-lane Wave32) GPUs on Windows 11**.
 
-It grew from the VIctory runtime: Marvisak/VIctory, through trustno1-coder/VIctory-NVIDIA (merged into Leonida at
-`bafb0e25b`) and the forks credited below. Like them it is GPL-3.0-or-later (`LICENSE`). Leonida renamed it and adds
-its own work on top; everything below this section is trustno1-coder/VIctory-NVIDIA's README as it came, with the
-project name changed where it named the program.
+**This repository contains no game files, code, assets, saves, caches, or binaries.** You need your own copy of the title. Licensed **GPL-3.0-or-later**.
 
-## Where it stands (2026-11-29)
+## Measured Result (RTX 4060 Laptop 8 GB)
 
-On a Ryzen 5 7600X with a GeForce RTX 4060 Ti 16 GB, the Series X profile with a 2560x1440 output and the title's own
-dynamic resolution between 1080 and 1440 lines (`-Lowest 1080`, the default of `scripts/play-d3d12.ps1`;
-`LEONIDA_RENDER_SCALE_MIN`, the loader's `hooks.rs`) runs **16 to 18 frames a second** standing at the test save's
-spot (median frame 57.0 and 59.6 ms in two series, against 66.0 and 67.9 held at 1440 with `-Resolution 1440`); the
-title's choice sits at its 1080 floor there. The card is busy about 92% of the frame and the submit thread about
-56 ms: both limit it. A steady 30 rendered frames a second is not reached yet. On RTX 40 and 50 cards, DLSS frame generation is on by default when NVIDIA's
-files are there (`Get-NVIDIA-DLSS.cmd`): it shows twice the frames, held to 28 a second by Reflex
-(`LEONIDA_FG_LIMIT_FPS`) with presents paced evenly (`LEONIDA_PRESENT_SMOOTH`); `-NoFrameGen` turns it off. The
-measurements and what is still wrong in the picture are in the [top-level README](../README.md#where-it-stands).
+- **Hardware:** Windows 11 (HAGS on), Intel Core i5-12450H, NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM, Wave32), 48 GB RAM, Series X profile.
+- **Performance & Visuals (Series X + `LEONIDA_RESOLUTION=1920x1080` + `LEONIDA_TEXTURE_DROP_MIPS=2` + `LEONIDA_COPY_PLAIN=1` + Thin LTO):** **`8–10 FPS` (`103.9–129.1 ms/frame` @ `3,005–5,027 draws`)**, **`50–58% GPU`**, **`45–50% CPU`**, **`6.6 / 7.0 GB VRAM`** with clean hair/diffuse textures, full indirect lighting, and `soldsawn 8GB` performance overlay (`F10` toggle).
+- **Performance & Visuals (Series X native 4K ladder + `LEONIDA_TEXTURE_DROP_MIPS=2`):** `153–172 ms/frame` (`6 FPS`) at `4,600–6,836 draws/frame`, `96% GPU` at `2595 MHz`, `~7.4–7.6 / 8.0 GB VRAM`, `0` slow-core scheduling.
+- **Key 8 GB VRAM Finding:** Setting `LEONIDA_TEXTURE_DROP_MIPS=2` prevents 8 GB VRAM exhaustion so diffuse textures and indirect lighting probes upload cleanly on the first launch. Adding `LEONIDA_RESOLUTION=1920x1080` keeps full Series X lighting while dropping GPU load from `96%` to `50–58%` and freeing ~1.4–2.3 GB VRAM.
 
-The current play scripts cap the runtime's memory settings to **16 GB of RAM and 8 GB of VRAM**. Values above a cap are
-reduced to the low-memory profile's defaults, and geometry copies stay in system memory so the card keeps room for
-textures and render targets.
+## Quick Build & Run
 
-## Leonida's picture fixes
+```powershell
+cargo build --release --bin leonida
+.\scripts\play-nvidia-8gb.ps1 -Exe "path\to\title.exe"
+```
 
-| What it fixes | Setting (default) | Where | Credit |
-| --- | --- | --- | --- |
-| A 540p picture | DLSS, the default of `scripts/play-d3d12.ps1` since the renderer merged at `00698e1e8`: the title renders its own 1280x720 on Series S and DLSS takes it to 1920x1080 in place of the title's upscaler (`d3d12/Get-NVIDIA-DLSS.cmd` fetches NVIDIA's files once). Before that: `-Resolution native`, the title's own upscaler at 1:1 | `scripts/play-nvidia.ps1`, `crates/leonida-gpu/src/dlss.rs` | DLSS: avatarmanz/VIctory-7900XTX pull request 203 through trustno1-coder/VIctory-NVIDIA `6395727` |
-| A soft world | `LEONIDA_DLSS_SHARPNESS` (F1 menu, live). `LEONIDA_SHARPEN`, Leonida's own sharpening of the game plane, lived in the compose pass the merged renderer replaced and is gone with it | `crates/leonida-gpu/src/dlss.rs` | trustno1-coder/VIctory-NVIDIA `6395727` |
-| Black skin, faces and clothes | `LEONIDA_PAGE_WRITES` (bits 1, 2 and 8): textures picked by index that were uploaded before DirectStorage or a plain read filled them are uploaded again | `crates/leonida-gpu/src/watch.rs` | fxceless/victory-fork `e4245f3` |
-| Skin that turns black later and stays so | `LEONIDA_HEAP_RECHECK_EVERY` (300 frames; 0 off): uploaded textures picked by index are looked at again on a slow beat after the first five looks | `crates/leonida-gpu/src/draw.rs` | fxceless/victory-fork, after RyanCase94 `920423a9` |
-| Black pixels where a NaN or infinity was scrubbed | `v_mac_legacy_f32` / `v_mad_legacy_f32` fused with flushed sources, as RDNA 2 runs them: a subnormal factor is a zero, so subnormal times infinity is no longer infinity (test `mad_legacy_takes_a_subnormal_factor_as_a_zero`) | `crates/leonida-shader/src/emit/lower.rs` | fxceless/victory-fork `f6a09d3` |
-| White glitter on floors, glowing windows and eyes (an oily white sheen on wooden floors indoors) | `LEONIDA_REFLECT_MOST` (0.5 in `scripts/play-nvidia.ps1` since 2026-11-28; off unless set from the renderer merge at `00698e1e8` until then, and it did not run at all on that renderer, which dispatches `CS_UpdateHistory` indirectly: the guard follows indirect dispatches too now. In Jason's house, on and off by turns in one run, the floors are wood and the eyes plain with it, and outdoors nothing changes. It is not what posterizes some runs: those come out so with it off too): after `CS_UpdateHistory`, reflections are capped at a multiple of the room's light and colours far from grey pulled towards it; without rays they hold the sky of every miss | `crates/leonida-gpu/src/ambient.rs` | Leonida's own pass; the program and its view from lepotane/VIctory-leonida |
-| Interiors nearly black (Jason's house, rooms lit by bounced light) | Always, 2026-11-28: the resolve of the title's diffuse light binds its depth's stencil plane where the stand-in looked for the depth, so the stand-in for the indirect light had not run since 2026-11-27 (the log said "missing depth SRV"); the depth plane of the same texture the dispatch reads elsewhere is taken now. `LEONIDA_AMBIENT_FLOOR=<level>` (off) also holds the estimate at least at a warm fill | `crates/leonida-gpu/src/draw.rs`, `crates/leonida-gpu/src/ambient.rs` | TaynanGT's `292adb5a8` in Fayberr/Victory-United; the floor from DoubleGhosty/cool_fox `98c3333` |
-| White specks all over rooms (the dust in the air) | `LEONIDA_AMBIENT_ALPHA` (4 in `scripts/play-nvidia.ps1` since 2026-11-28; unset or 0 off): the title lights glass, particles and the air's dust from a volume its own rays fill (`CS_GatherAlphaVBuffer` ... `CS_SpatialFilterAlpha`); with every ray missing it holds the open sky everywhere. Right after `CS_SpatialFilterAlpha` it is bounded by 4 times the light around, by the pass that bounds the air's light. Inside Jason's house, on and off by turns in one view: specks without, none with; outdoors the same either way | `crates/leonida-gpu/src/ambient.rs`, `crates/leonida-gpu/src/draw.rs` | KyleS98/VIctory-Neo `a6e85c6` |
-| Ghosting and blocky smears when the camera turns | The title's motion blur is left out unless `-MotionBlur` (`scripts/play-nvidia.ps1` adds its first pass, the downsample `CS_MotionBlurDownSample*`, four variants, to `LEONIDA_SKIP_PIPELINES`). It blurs by one frame's movement, so at 12-14 frames a second its smears are twice as long as at 30, and its tiles show as blocks of an older picture. Camera turns recorded at the waterside save: with it, smears at the end of every turn and blocky streaks on trees; without it, none and no stale blocks. Leaving out a later pass pastes stale tiles instead | `scripts/play-nvidia.ps1` | voidopcode/vilocity `a0aa988` |
-| Objects fading between levels of detail drawn twice (a likely cause of plants that flicker) | `LEONIDA_SAMPLE_MASK` (on; 0 ignores it as before): the title fades between an object's levels of detail with `OMSetSampleMaskX` (command list slot 142), the two levels drawn with complementary 2x2 masks; the slot was ignored, so both drew every pixel. Draws under a mask that leaves pixels out take a masked twin of their pipeline, whose pixel program discards at entry the pixels whose quad bit is clear (`USER_PIXEL_MASK`, a root constant) and loses early depth; the twin is made on first use. Unlike the fork, the masked program reads the position from the row the vertex or mesh stage writes it in (the fork's layout was refused by the RTX 4060 Ti). Two starts at the waterside save: masked pipelines made and used, no more refused pipelines than without it, nothing broken in the picture; that it ends the flicker is not confirmed yet | `crates/leonida-gpu/src/list.rs`, `draw.rs`, `pipeline/*.rs`, `crates/leonida-shader/src/emit/*.rs` | trustno1-coder/VIctory-NVIDIA `0938dd9` |
-| The interface ghosting and smearing in generated frames | `LEONIDA_FG_HUDLESS` (on while frame generation makes frames; 0 off): on Series X the title presents one plane with its interface drawn into it. Right before the title's draw that lays the interface on (one triangle of its interface composite pipeline), the plane is copied into one of two textures of ours, and the present after that list's submission tags the copy as the picture without the interface (Streamline `kBufferTypeHUDLessColor`), so frame generation keeps the interface out of what it moves. Costs one copy of the presented picture a frame and two textures of its size (about 30 MB at 2560x1440); nothing while frame generation is off. In the running title (2026-11-29, standing, 2x): 299 copies and 300 presents tagged in 300, none missing or overwritten (the log's "the picture without the interface" lines) | `crates/leonida-gpu/src/fg.rs`, `draw.rs`, `host.rs` | trustno1-coder/VIctory-NVIDIA `1d0fa87` |
-| A generated frame of garbage now and then | Always (frame generation on the G-buffer pass's depth and motion vectors): the title also fills a 960x960 pass that looks like its G-buffer (four or more targets, motion vectors among them, a depth of their size: a probe's), and whichever pass was recorded last was tagged, recorded at once on the thin threads before the present of the frame before was served (four switches in four seconds standing, 2026-11-29). Each list now carries the pass it bound to its submission, and a present tags the largest one submitted before it; a frame whose only such pass is under half the last one's area keeps the last | `crates/leonida-gpu/src/fg.rs`, `host.rs`, `draw.rs` | Leonida |
-| Garbage from compute programs that write past their shared memory | `LEONIDA_LDS_BOUNDS` (on; 0 off): a console program's LDS accesses are bounded by its own allocation, as on the console (a read past it gives 0, a write or atomic is dropped), so none reaches the words the translator keeps after it (the halves' counter, the exchange, the ticket) or a packed neighbour's slice; before, no access was bounded | `crates/leonida-shader/src/emit/lower.rs` (test `lds_accesses_past_the_allocation_are_dropped_and_read_zero`) | D33T0X/Native-Runtime `733b7cc`, `745db9a` (its `xlate`, GPL-3.0-or-later), whose runs had a program clearing 4,096 bytes of its 3,300 write into the exchange |
-| BC7 textures streamed through DirectStorage with their texels shifted, most of every stream | Always (`leonida-formats` `bcpack.rs`): the BC7 dictionary's entries are read as Microsoft's decoder reads them, all 32 index slots in order (the word that repeats an entry's widths is pixel 0's index); read with that word skipped, 2,101,646 of 2,866,176 blocks of 381 of the title's streams came out unlike that decoder's output, a wrong entry carrying on through every block predicted from it, and none now. Checked on this PC against the GDK's `BCPack.dll` with streams `LEONIDA_BCPACK_DUMP=<folder>` saves (they stay on the PC); BC1, BC3, BC5 and BC6 were alike already | `crates/leonida-formats/src/bcpack.rs` | trustno1-coder/VIctory-NVIDIA f9de61c5 |
-| Torn or flashing triangles where a refresh sends title memory's older bytes over what shaders wrote through views they pick from the heap (skinning) | `LEONIDA_PICKED_WRITES` (now 1; 0 off, 2 lands them too): the buffers found written that way are declared, so no refresh goes over them while a flight may write them. Free here in turns of 4 s standing (frame median -0.02 +-0.75 ms, card +0.06 +-0.45); it found 60 of 575 buffers so written | `crates/leonida-gpu/src/picked.rs` | aki-gta6/aki-runtime 975f161 (turned on there) |
-| Blocks of noise in a texture streamed into pages that held another's bytes, kept up to 30 frames after its own texels landed | `LEONIDA_PARTIAL_WRITTEN` (on; 0 off): a partly mapped texture is read again the frame after the guards see a write to it (every 30th frame otherwise). Free in turns of 4 s moving (frame median -0.45 +-1.58 ms, card -0.47 +-0.44) | `crates/leonida-gpu/src/texture.rs` | trustno1-coder/VIctory-NVIDIA dbba4ad7 (101Leafy) |
-| A texture the title paints through another view of its pages shown as it was up to 40 frames before | `LEONIDA_PAINTED_EVERY` (8 frames; 0 off): one a look found changed with nothing told of it is looked at on that beat for good, at its memory under any slot | `crates/leonida-gpu/src/draw.rs` | trustno1-coder/VIctory-NVIDIA cbf5d68d, 76db3ec3 (Chris James) |
-| A face in noise or black for a whole scene (a list recorded on another thread a moment before the decoration bake's copy into a make-up or stubble texture, and submitted after it, uploaded that texture from title memory over the copy) | `LEONIDA_UPLOAD_GUARD` (on; 0 off): a list's prelude leaves out its upload of a title texture from title memory when another list wrote that texture on the host GPU and was submitted before it; each such upload is warned of (`UPLOAD OVER HOST WRITE`, the first eight, then at powers of two). Not measured here; the fork saw the face broken "about one launch in three" before | `crates/leonida-gpu/src/texture.rs`, `crates/leonida-gpu/src/list.rs` | trustno1-coder/VIctory-NVIDIA e530c003 (aventureroestelar-source), with the check where 3f6ba011 (Ahyildiz) makes its own |
-| Cutscene faces with only their eyes and teeth (since `LEONIDA_LDS_BOUNDS`) | `LEONIDA_LDS_BOUNDS_EXEMPT` (unset: the face programs; `0` none): the face network's operations and the two programs that rebuild a face's normals from its blend shapes use group-shared memory past their header's size, so these 25 programs keep their LDS accesses unbounded; only they are translated again. Six of them run in the waterside tour | `crates/leonida-gpu/src/shader_cache.rs`, `crates/leonida-shader/src/emit/{mod,lower}.rs` | trustno1-coder/VIctory-NVIDIA 9eb44fa6 (Victorywillbeours222) |
-| Mesh programs whose loops lost their triangles on NVIDIA | `LEONIDA_MESH_LOOP_EXITS` (on; 0 off): a mesh loop closed by a plain jump stops at the iteration limit through its own exit, not a `ret` (one, even never taken, lost the group's shared memory and triangles on NVIDIA, where WARP drew them); and the half a 16-bit write keeps of a register with no value is zeros | `crates/leonida-shader/src/emit/lower.rs` (tests `a_mesh_loop_closed_by_a_jump_stops_at_its_own_exit`, `a_half_written_over_the_primitive_id_keeps_zeros`) | trustno1-coder/VIctory-NVIDIA 6bbb6bca |
-| Faces in blocks of colour, clothes in another texture's colours (the title streams a texture's small levels in by a copy on the GPU, then samples them through a view it places over that memory, whose host copy is made from title memory the copy never reached: the log's "HERO LEAD") | `LEONIDA_COPY_BACK` (on; 0 off): every copy and resolve into a texture the title fills goes back into title memory once its list has run, only the subresources it wrote and of them only the 4 KiB pages that change; such a write survives the title releasing the texture or making a view there, and only a change of mapping stops it | `crates/leonida-gpu/src/texback.rs`, `list.rs`, `host.rs` | voidopcode/vilocity ee93826 (clothes broken in three runs of the opening without it, none with) |
-| Draws of programs kept unpacked in their container dropped (three of the title's text programs) | Always: a container's raw FSSM record (XDAT kind 0x0c) is read beside the zlib-packed one (0x0d); before, such a container had no program and its draws were dropped | `crates/leonida-shader/src/native.rs` | fuzeofficial (Marvisak/VIctory#3116 ef15cada), through Androtim/MiniVI 96e788c7 and trustno1-coder/VIctory-NVIDIA 87d73cb2 |
-| No trainer menu | `LEONIDA_MENU` (on; 0 off): F4 (or RB + d-pad Left) opens an in-game menu beside the F1 settings and the F3 panel; arrows or numpad 8/2/4/6 move, Enter or 5 selects, Backspace or 0 goes back; `LEONIDA_MENU_OPEN=1` starts it open. DLSS sharpness, the frame-rate cap and the FPS panel (the renderer's own settings, shared with the F1 menu), screenshots, frame recording and the title's clock rate work; script features (god mode, vehicles, weather, ...) wait for the title's natives. Built and unit-tested, not yet tried in the running title (`docs/mod-menu.md`) | `crates/leonida-menu`, `crates/leonida-gpu/src/host/trainer.rs` | Leonida's own; the classic single-player trainer layout, no code or art from one |
-| No Lua mods | `LEONIDA_LUA` (on; 0 off, no thread): Lua 5.4 mods in `mods\<name>\` (`mod.json` with `"script": "main.lua"`, `LEONIDA_MODS` names the folder) run in a sandbox on a thread of their own, with the `leonida` API (version 1): frame, key and menu events, an overlay, the live settings (frame cap, DLSS sharpness, panel), pages in the F4 menu under Mods (and Reload Lua mods), keys held for the title, and checked reads, writes and pattern scans of the title's memory; a failing mod is switched off alone. `mods\example_lua` ships disabled. Not the title's own script functions (god mode, vehicles, weather: none can be called). Built and unit-tested, not yet tried in the running title (`docs/lua-modding.md`) | `crates/leonida-lua`, `crates/leonida-menu/src/{overlay,mods}.rs`, `crates/leonida-gpu/src/host/trainer.rs` | Leonida's own; Lua 5.4 through the `mlua` crate (MIT) |
+*(Note: The first launch warms the shader cache for the paired Wave64 lowering; subsequent launches reuse the cached shaders. Press `F10` to toggle the `soldsawn 8GB` overlay, pass `-NoOverlay` to disable it (`LEONIDA_OVERLAY=0`), `-Water` for `LEONIDA_TEXTURE_BACK=1` water read-back, or `-Borderless` / `LEONIDA_WINDOW_PERCENT=88` if your driver shows a black window under independent flip.)*
 
+## Credits & Integrated PRs
 
-## Shaders and pipelines are made before the title starts
+Built on `fxceless/leonida-fork@f5c03f3` (including `3973179`, `465b94f`, `ca8829f`, `085ee7c`, `f5c03f3`) with the following community PRs and fork optimizations (integration and testing were AI-assisted):
 
-`scripts/play-d3d12.ps1` (through `d3d12/scripts/play-nvidia.ps1`) precompiles before it starts the title, as
-Hookshot's release builds do; `-NoPrecompile` skips it.
+- `soldsawn/leonida-nvidia-8gb#1` (by `@DKTTT`: `LEONIDA_RESOLUTION=1920x1080` resolution ladder cap & opt-in `LEONIDA_BORDERLESS=1` / `LEONIDA_WINDOW_PERCENT` borderless window)
+- `zm0kiemedia/Neptune_VI` (by `Traffic` & `@zm0kie`: translucent performance overlay `overlay.rs` + `pixels.rs`, adapted as `soldsawn 8GB` with `F10` toggle and auto-hidden `fpsbox`)
 
-1. `leonida shaders <the title's shaders.rpf>` translates every shader into the cache with the settings of this
-   start. That takes minutes the first time and after a change of the translator or of a setting a translation
-   depends on (`crates/leonida-gpu/src/shader_cache.rs` lists them); later starts find every shader there.
-2. `leonida warm --used` makes the host pipelines earlier runs drew with, in processes of their own, so that the
-   driver's cache on disk has them (`crates/leonida-gpu/src/pipeline/known.rs`). Runs write the title's pipelines
-   down for it (`LEONIDA_PIPELINE_BOOK=1`, set by the launcher), so the first session in a place still makes that
-   place's pipelines as it meets them; from the next start on they are made ahead.
+- `Marvisak/Leonida#1009` (`xmem::low_guards` for >32 GB RAM Windows 11 systems)
+- `fxceless/leonida-fork#610` (`LEONIDA_TEXTURE_DROP_MIPS=N` for 8 GB cards)
+- `fxceless/leonida-fork#799` (NVIDIA Wave32 CBV 64 KiB clamp and host fixes)
+- `fxceless/leonida-fork#854` (Paired Wave64 compute lowering on 32-lane GPUs & >32 KiB mesh shaders)
+- `fxceless/leonida-fork#868` (`LEONIDA_SKIP_WC_COMPARE=1` write-combining copy-back reduction)
+- `fxceless/leonida-fork#812`, `#979`, `#987` (64-bit bitset view guards, `RwLock` shadow maps, dirty card-copy queue, `LEONIDA_INDIRECT_WINDOW_DRAWS=1`, `LEONIDA_GUARD_HOLES_FRAME=1`)
+- `fxceless/leonida-fork#768` (`LEONIDA_WIDE_TEXTURES=1` parallel submission texture checks)
+- `fxceless/leonida-fork#864` (Lane-order indirect window record clamping)
+- `fxceless/leonida-fork#860` (Stop false trips of the `fill_ahead` latch)
+- `fxceless/leonida-fork#936` (Flush `SNAPS` before dropping `Shadow`)
+- `fxceless/leonida-fork#432` (Release unmapped placed texture host copies promptly for 8 GB VRAM headroom)
+- `fxceless/leonida-fork#932` (Find free dynamic descriptor runs across the search cursor)
+- `fxceless/leonida-fork#922` (Disable blending on integer render targets so host pipelines build)
+- `fxceless/leonida-fork#896` (Keep texture refresh notifications through streaming bursts)
+- `fxceless/leonida-fork#964` (Propagate device removal cleanly from copy queue fences)
+- `fxceless/leonida-fork#853` (Sync aliased view invalidations)
+- `fxceless/leonida-fork#231` (`LEONIDA_XMEM_PERSISTENT_VIEW=1`)
+- `fxceless/leonida-fork#71` (64-thread `CARD_COMPARE`)
+- `fxceless/leonida-fork#798`, `#188` (`--console series-s` and second present plane)
+- `fxceless/leonida-fork#144` (Bind 256-byte-aligned table CBVs directly from shadow buffers)
+- `fxceless/leonida-fork#949` (Skip whole 4 MiB shadow windows for exact buffer views)
+- `fxceless/leonida-fork#1007` (`LEONIDA_HEAP_WORKER=1` background heap-indexed texture upload worker)
+- `fxceless/leonida-fork#1015` (`LEONIDA_ALIAS_ONCE=1` prelude alias copies once per source write)
+- `fxceless/leonida-fork#1029` (`LEONIDA_MWAITX_SLEEP=1` / `LEONIDA_MWAITX_PATCH=1` Intel `mwaitx` fence sleep/patch, opt-in)
+- `fxceless/leonida-fork#1032` (`LEONIDA_COPY_PLAIN=1` guarded in-place writes for `write_mapped`)
+- `fxceless/leonida-fork#1043` (Cut per-slot lock churn, self-requeueing, and duplicate shadow lookups in `sync_heaps` and `heap_buffers`)
+- `fxceless/leonida-fork#1044` (Size `dstorage` worker pool to physical cores)
+- `fxceless/leonida-fork#1069`, `#1086` (`LEONIDA_REMAP_LEAN=1`, `LEONIDA_REMAP_BATCH=1`, opt-in)
+- `fxceless/leonida-fork#1093` (Optional `LEONIDA_AMBIENT` indirect-light stand-in, off by default)
+- `fxceless/leonida-fork#1117` (Thin LTO, `VIEWS RwLock`, and zero-copy section-heap windows `LEONIDA_INPLACE=1`)
+- `fxceless/leonida-fork#1120`, `#1122`, `#1128` (Low-VRAM texture copy floor <= 1/3 budget, hash lookup & descriptor page-skip cleanups)
+- `fxceless/leonida-fork#999` (`LEONIDA_TEXTURE_BACK=1` shader-written texture read-back, opt-in via `-Water`)
+- **Fork optimizations:** P-core pinning for title recording threads, `LEONIDA_CLAMP_WAITS=0`, `desc.mip_levels < 5` preservation for sharp 2D splash screens, and `soldsawn 8GB` window title + auto-hidden `fpsbox` under the performance overlay.
 
 ---
 
-> **Before you play**
->
-> - **You must install DLSS yourself:** run `Get-NVIDIA-DLSS.cmd` once (it is
->   in this folder; a double click does it), or have your AI assistant run it
->   for you. It downloads NVIDIA's DLSS and frame generation files, about 70 MB,
->   from NVIDIA's own GitHub; they are not part of this repository. Without
->   them there is no DLSS and no frame generation, and the picture is only
->   stretched to the screen.
-> - **F1 in the game brings up the settings menu** (arrow keys pick and
->   change, Enter does it). F3 shows the numbers panel.
->
-> The steps are under [How to run it](#how-to-run-it).
+# Leonida fork (work in progress)
 
-## From trustno1-coder/VIctory-NVIDIA's README: built from many projects
-
-This repository did not come from one place. Over several weeks we built, ran
-and measured the work of many projects on the same NVIDIA machine, kept what
-worked on this card, and brought the best of each together here. No single one
-of them runs this well on NVIDIA by itself; the combination is what gets it to
-where it is now.
-
-Code that is in this repository:
-
-- [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX):
-  Its threading, write relay, card fills, copy queue and texture
-  read-back are all kept.
-- [Marvisak/VIctory](https://github.com/Marvisak/VIctory): the original
-  compatibility layer under everything else (loader, runtime services,
-  Direct3D 12 back end, shader recompiler).
-- [fxceless/victory-fork](https://github.com/fxceless/victory-fork) (formerly
-  leonida-gta6): the fork the 7900 XTX one grew from, the Series S interface
-  plane (pull request 1189, Tissma95), which fixed the black menus, and the face
-  network fix (pull request 927, tippythetaidum), which made faces move.
-- leonida-perf, carrying patches from
-  [ZigZagBoi1/ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort): the
-  title patches for render scale, the title's own upscaler and the watchdog.
-- Through the 7900 XTX fork:
-  [DexNom/VIctory](https://github.com/DexNom/VIctory),
-  [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD),
-  [FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY),
-  [myokex/victory-amd](https://github.com/myokex/victory-amd), Geckomacabre and
-  cxy0072019-sketch.
-
-Projects we ran, tested or studied along the way, whose lessons shaped the
-settings and fixes here (none of their code is in this repository unless listed
-above):
-
-- ProjectLeonida/Leonida (no longer public): the first attempt, where the
-  retail executable's boot was worked through.
-- Our own builds of Marvisak/VIctory and fxceless/victory-fork, where the
-  ray-walk skip, the half render scale and most of the measurements in the
-  table below came from.
-- [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
-  builds with its fixes combined.
-- [zm0kiemedia/Neptune_VI](https://github.com/zm0kiemedia/Neptune_VI) (formerly
-  vicecitybaby).
-- [xcl-dev/xcl](https://github.com/xcl-dev/xcl), another layer for the same
-  title, read for how the title behaves there.
-
-Full credits, with what each person contributed, are at the end of this README.
-
-## What this fork changes, and how it gets its frame rate
-
-Everything below is what `scripts\play-nvidia.ps1` turns on. Measured on an
-RTX 5070 12 GB with a Ryzen 7 9800X3D, in the prologue:
-
-| Setup | fps | GPU time a frame |
-|---|---|---|
-| The 7900 XTX fork's own settings, Series X | high, but thousands of draws a frame skipped (the picture jumps) | - |
-| With the descriptor fix, Series X, full scale | 6.0 | 110 ms |
-| The same, half render scale | 7.2 | 82-88 ms |
-| Series S, half scale, own upscaler, ray walks skipped | 11.0 | 33 ms |
-| Plus memory compares on the card | 21.8 | about 6 ms |
-
-### Settings that lower the picture a bit
-
-1. **Series S profile** (`--console series-s`). The title believes it runs on
-   the smaller console and picks that console's settings. The biggest change
-   is resolution: the game image is 1920x1080 instead of the Series X's
-   4K-class target. Menus, the HUD and subtitles are still drawn at 4K on a
-   separate plane, so they stay sharp.
-2. **Half render scale** (`LEONIDA_RENDER_SCALE=0.5`). A patch to the title's
-   1.0.2.1 executable pins its internal render scale: the 3D world is drawn at
-   half width and half height (960x540 on Series S), a quarter of the pixels,
-   then stretched back to 1080p. This is why the world is softer than the menus.
-   Other resolutions: see [Picking a resolution](#picking-a-resolution).
-3. **The title's own upscaler** (`LEONIDA_OWN_UPSCALER=1`). On Series S the
-   title upscales with AMD FidelityFX (FSR), whose compute programs cannot be
-   translated here, so that step drew nothing. A patch makes the title use its
-   own temporal upscaler on every profile. It is not a quality setting in
-   itself, but Series S needs it for a scale below 1.
-4. **Ray walks end at the root** (`LEONIDA_BVH_MISS=1`). The part of the title
-   that builds its ray-tracing structures is off, so their nodes are stale.
-   Instead of walking stale nodes, every box and triangle test is a miss. That
-   avoids a hang and saves about 10 ms a frame, but light bounced off nearby
-   surfaces is lost, so some dim rooms look darker.
-
-### Settings that make it faster without changing the picture
-
-5. **Memory compares on the card** (`LEONIDA_CARD_BUFFERS_MIN_MB=1`,
-   `LEONIDA_CARD_BUFFERS_MB=1536`). Once the settings above had cut the GPU's
-   work, the CPU was the limit: every frame it compared about 190 MB of title
-   memory to find what the title had changed. These move the compares of copies
-   of 1 MiB or more to the graphics card. Copying back fell from about 27 to
-   10 ms a frame, and the frame rate doubled (11 to 21.8 fps).
-6. **Wait for new shaders** (`LEONIDA_PIPELINE_WAIT_MS=10000`). Draws wait for
-   a pipeline still being made instead of being skipped: nothing is missing,
-   with a short hitch the first time a place is seen.
-7. **NVIDIA Smooth Motion** (by default in `play-nvidia.ps1`). The script
-   starts a copy of the build named `leonida_sm.exe`; with Smooth Motion turned
-   on for that exe in the NVIDIA App, the driver inserts a generated frame
-   between real ones, so motion looks about twice as smooth. The title still
-   runs at the real rate underneath, so controls respond at about 20 fps.
-
-### Code changes (what makes it work on NVIDIA at all)
-
-8. **No more skipped draws on NVIDIA** (`LEONIDA_DYNAMIC_SLOTS=524288`,
-   `crates/leonida-gpu/src/descriptor/host.rs`). NVIDIA caps the shader-visible
-   view heap at 1,000,000 views, below the 1,245,184 the title asks for. The
-   pool of dynamic descriptor slots (2^18) then ran out, and 1,100-4,800
-   descriptor tables a frame were refused, each one a dropped draw: the screen
-   rarely updated and the character jumped from place to place. The pool can
-   now take up to half the heap: 0-33 refused a frame.
-9. **Series S interface plane** (`LEONIDA_COMPOSE=1`,
-   `crates/leonida-gpu/src/compose.rs`, `host.rs`, `queue.rs`). A Series S
-   title presents two planes: the game (1080p) and the interface (4K). Only the
-   first was shown, so menus, loading screens and subtitles were black until
-   gameplay. One compute pass now lays the interface over the game before it
-   is shown. Ported from fxceless/victory-gta6 pull request 1189 (Tissma95),
-   without its FSR stand-in (the own upscaler is used instead).
-10. **Title patches** (`crates/leonida-loader/src/hooks.rs`, `lib.rs`,
-    `windows.rs`): render scale, own upscaler, and `LEONIDA_NO_WATCHDOG`
-    (keeps the title's watchdog from ending a slow frame), taken from the
-    leonida-perf patches.
-11. **Ray walks end at the root** (`crates/leonida-shader/src/emit/intersect.rs`,
-    `crates/leonida-gpu/src/shader_cache.rs`): the `LEONIDA_BVH_MISS` switch, made
-    part of the shader cache key so translated shaders with and without it are
-    kept apart.
-12. **`scripts/play-nvidia.ps1`**: the launcher with all of this list.
-13. **Faces move** (`crates/leonida-shader/src/emit/halves.rs`, `lower.rs`,
-    `crates/leonida-gpu/src/descriptor/host.rs`, `draw.rs`). Faces are driven by
-    a network of compute programs whose numbers travel as 16-bit values through
-    integer views; they were read as floats and came back as zeros on NVIDIA, so
-    no face moved. They now move as integers. Ported from fxceless/victory-fork
-    pull request 927 (tippythetaidum).
-
-14. **Ray tracing mostly off** (`scripts/rt_off_hashes.txt`, used by
-    `play-nvidia.ps1` through `LEONIDA_SKIP_PIPELINES`; `-RayTracing` keeps the
-    passes). The title's ray-tracing structure builder cannot run on NVIDIA (its
-    64-lane programs are refused; Marvisak/VIctory pull request 2311), so every
-    ray misses. The passes that turn those misses into light made rooms go white
-    and hazy depending on the view angle. The 1,000 `CS_RaytracingResolve` and
-    34 traced-shadow shaders are skipped. The screen-probe and visibility traces
-    keep running: skipping them too (all 1,052 shaders of fxceless pull request
-    465's rule) left their outputs as garbage, rainbow glitter everywhere. Needs
-    the `diag` build (the skip list is a diagnostics switch).
-15. **The intro video no longer flickers** (`crates/leonida-gpu/src/texture.rs`).
-    The movie's planes (linear, one-level R8 textures in a ring of three) were
-    written by the decoder through another view of the same memory, judged
-    clean when the frame was recorded, and copied a list late: frames from the
-    ring showed out of order. Video planes now always record their copy.
-
-### Settings
-
-The default set of `play-nvidia.ps1` is the speed set (about 18-22 fps on the
-RTX 5070). `-Quality` trades about 7 fps for fewer of the first two faults
-below.
-
-| Fault | Cause | Fix |
-|---|---|---|
-| Stretched bodies that jump | The relay's second stage and card steps hand skinned meshes back before they are done (avatarmanz issue 13; fxceless issue 89 on an RTX 5070) | `-Quality`: `VICTORY_RELAY=1`, `VICTORY_CARD_STEPS=0` |
-| Rainbow, pixelated skin | A texture refresh that does not wait for the runtime's remapping fills its upload from pages not there yet | `-Quality`: `LEONIDA_TEXTURE_NO_WAIT=0` |
-| Some views far too bright | Without rays the light probes keep the sky's light indoors, and the fog takes it too | Always: `LEONIDA_AMBIENT_AIR=1.5` (fog at most 1.5 times the light around), `LEONIDA_AMBIENT_MOST=2` (new, `ambient.rs`; was a fixed 4) |
-| The picture stops until you look away | A pipeline that takes longer than the wait was waited for again in every frame it was in view | Always: each pipeline is waited for once at most (`VICTORY_PIPELINE_WAIT_ONCE`, on; `pipeline/make.rs`; the problem of fxceless issue 1181) |
-| Black blobs on faces and in the air | A NaN that a shader writes is spread by blur and the temporal upscaler | Always: `LEONIDA_NAN_SCRUB=1` (new, `emit/lower.rs`): colours and image stores with NaN become 0 (an image store of 32 bits no float instruction made, which may be an integer's, loses only the NaN and infinity bit patterns a card's arithmetic gives; `LEONIDA_NAN_SCRUB=2` scrubs every image store as a float, as 1 did before); an infinity is held at 65504 with its sign instead of made 0, which had turned the brightest pixels black (`LEONIDA_NAN_SCRUB_INF=0`: 0 as before); NaN in the fog volume is cleared too |
-
-Known faults left: the common room by its sunlit windows still goes beige and
-hazy (sky light in the fog); smearing when the camera moves fast at half scale
-(the title's own temporal upscaler); two orange glows on some corridor walls.
-Render scale 1.0 on Series S has not been tested.
-
-Also in, off by default:
-
-- `VICTORY_CONSTANT_MARKS=1`, a port of fxceless pull request 1216
-  (GamingRipperDoc): a slot picked from the heap is read as a constant buffer
-  only if it holds one (else a texture's descriptor was read as one, in the
-  meshlet culling passes).
-- `VICTORY_TARGET_VARIANTS=1`, a port of fxceless a35c557393: a pipeline is made
-  again for the render target formats bound at the draw.
-- F9 frame capture (`capture.rs`): with `LEONIDA_CAPTURE=<folder>` and
-  `LEONIDA_DUMP_TARGETS=1`, F9 saves the next frame's picture, its commands and
-  every 2D target.
-- `LEONIDA_ADAPTER=<part of a card's name, or #index>` (`host.rs`): the card to
-  run on when there is more than one (`play-nvidia.ps1 -Adapter`).
-
----
-
-A fork of [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX),
-itself a fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility
-layer that runs an Xbox Series title natively on Windows from files the user
-supplies. That fork is tuned for an AMD RX 7900 XTX. This one makes it **draw
-everything on NVIDIA cards and run fastest there**, using the Series S profile.
+A work-in-progress fork of [Leonida](https://github.com/Marvisak/VIctory), a
+compatibility layer that runs an Xbox Series title natively on Windows from
+files the user supplies. This fork follows upstream
+`main` and adds fixes aimed at one goal: getting the game's world to render
+correctly and playably on one particular PC.
 
 **This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's developer
-or publisher.
-
-## New on 2026-11-27: DLSS and frame generation on Series X, a window of another shape
-
-Written without a run of the game (the card was busy): the places changed in the title are checked against the
-1.0.2.1 executable by a unit test, the rest by unit tests and the launcher's `-DryRun`. Nothing changes unless one
-of the parameters below, or its line in the F1 menu, is used.
-
-- **Why DLSS was Series S only.** DLSS (and the stretch) stand in for one call, the title's FidelityFX upscale
-  (`ffxDispatch`), and the title only upscales through FidelityFX when its device type is a Series S. On Series X
-  its own temporal upscaler runs instead, as passes of its own that hand nothing over. Frame generation was tied
-  to the same call: its depth and motion vectors are the ones that upscale is given.
-- **DLSS on Series X**: `-Dlss quality|balanced|performance|ultra` (UPSCALER and RENDER SCALE in the F1 menu).
-  The loader makes the title upscale through FidelityFX there too (`LEONIDA_FSR_UPSCALER=1`), at the mode's
-  render scale (2/3, 0.6, 1/2 or 1/3 of the 2160 lines: 1440, 1296, 1080 or 720), and DLSS makes the 3840x2160
-  output. DLSS's own mode follows those sizes.
-- **Frame generation on Series X**: `-FrameGen 2` (FRAME GEN in the menu). It needs the DLSS upscale there, so the
-  launcher turns DLSS on with it (quality unless a mode is given) and says so. The log says `frame generation: the
-  first upscale's numbers` once its inputs arrive, and after 600 presents without any says that too.
-- **A window of another shape**: `-Aspect 21:9|32:9|W:H|auto` with `-PresentScale fit|stretch` (WINDOW SHAPE and
-  PICTURE IN ANOTHER SHAPE in the menu). The game still draws 16:9: `fit` shows it centred with black bars,
-  `stretch` fills the window. What a real ultrawide picture needs, and the experimental `LEONIDA_OUTPUT`, are in
-  [docs/ultrawide.md](../docs/ultrawide.md).
-- `-DryRun` prints the settings a start would run with, after the menu's saved ones, and stops.
-
-## New on 2026-11-26: another renderer, DLSS, a settings menu
-
-The default of `scripts\play-nvidia.ps1` changed. What is below this section
-was written on 2026-11-25 for the settings before it, which `-Resolution`
-still reaches.
-
-- **The renderer is CGBJ's** ([codec-d/cool_fox](https://github.com/codec-d/cool_fox)
-  `f4b48ad`, GPL-3.0 like this fork), with this fork's NVIDIA fixes on top.
-- **DLSS does the title's upscale** (from pull request 203 of
-  [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)):
-  the game renders its own 720p and DLSS takes it to 1080p, in place of the
-  render scale and the title's upscaler. Series S only.
-- **F1 in the game opens a settings menu** (arrows pick and change, Enter
-  does it): upscaler, DLSS model and sharpness, frame generation, frame rate
-  cap, ray tracing, Smooth Motion, console profile, graphics card, and the
-  speed switches. Lines marked LIVE change at once; the others are saved to
-  `leonida-settings.txt` and apply at the next start, which "SAVE AND RESTART
-  NOW" does for you. F3 shows the numbers panel.
-- **DLSS frame generation** (NVIDIA Streamline), 2x to 6x, from the menu. The
-  amount changes while playing. Frames are only generated while the game's
-  window has the focus.
-- **Frame rate cap**: the title asks for 30 frames a second on its own; the
-  loader's frame-rate patch, always on, makes that 60
-  ([docs/vi_patch.md](../docs/vi_patch.md)), and the menu's FRAME RATE CAP
-  changes it (30, 60, 120 or none).
-- **Game patches after VI-Patch** ([docs/vi_patch.md](../docs/vi_patch.md)):
-  60 frames a second always; no vignette by `LEONIDA_VIPATCH_NO_VIGNETTE=1`
-  or the menu.
-- **Real ray tracing**, off by default: `-RayTracing` or the menu. On this
-  renderer the title's structure builder runs on NVIDIA (53 programs), and
-  the draws dropped for it go from hundreds or thousands a frame to one.
-
-Measured on the RTX 5070 below (Series S, DLSS, opening rooms): about 15-17
-fps without ray tracing and 13-15 with it, before generated frames.
-
-Known to be wrong with it:
-
-- **Ray tracing and DLSS frame generation together do not work**: about 0.1
-  fps and a white picture. Each alone is fine. The launcher and the layer
-  leave frame generation off when ray tracing is on (Smooth Motion can do the
-  extra frames then). The cause is not found.
-- **Without ray tracing, lit places further into the game blow out to white
-  with black holes** (the bank, outdoors): the lighting runs with every ray
-  missing. With ray tracing on, that has not been checked that far yet.
-- **With ray tracing, shaders build for minutes** the first time a place is
-  seen (about 1,700 pipelines for the opening alone).
-- **A posterized "oil paint" look** comes in some runs and not in others.
-- "SAVE AND RESTART NOW" can leave the old game's process behind without a
-  window; it goes when the PC restarts.
-
-## Where it stands (2026-11-25)
-
-Tested on one machine only: Windows 11, AMD Ryzen 7 9800X3D, 64 GB RAM,
-GeForce RTX 5070 12 GB, the Series S profile at half render scale
-(`scripts\play-nvidia.ps1`).
-
-| | |
-|---|---|
-| Prologue, indoors | about 20-22 fps on average, 24-31 fps in lighter places |
-| Device losses | none in the measured runs |
-| Menus, loading screens, subtitles | shown (they were black on Series S before) |
-| First time a place is seen | slow for a moment while its shaders are made |
-
-On the same card the fork's own settings skipped thousands of draws a frame
-(the picture jumped and rarely updated), and the Series X profile at full scale
-ran at about 6 fps.
-
-What is known to be wrong:
-
-- The picture is softer than Series X: half render scale, upscaled by the
-  title's own upscaler.
-- Rooms with little direct light can be dark: ray walks end at the root while
-  the title's structure builder is off (`LEONIDA_BVH_MISS`).
-- Everything listed in the 7900 XTX fork's README still applies (flicker of far
-  plants outdoors, textures appearing late while the title streams, a stutter on
-  the first run with a new driver or build).
-
-## How to run it
-
-You need Windows 10/11 x64, a CPU with AVX2, a Direct3D 12 GPU with shader
-model 6.6 and mesh shaders, Rust (the toolchain is pinned), the MSVC build
-tools, and your own dump of the title.
-
-```powershell
-git clone https://github.com/trustno1-coder/VIctory-NVIDIA
-cd VIctory-NVIDIA
-copy leonida.example.toml leonida.toml      # then set your paths, outside this folder
-scripts\play-nvidia.ps1 -Exe <path of your copy's executable>
-```
-
-The first start builds the layer by itself (`scripts\build-nvidia.ps1`: the
-`diag` profile with `diagnostics`).
-
-**On Windows 10, run `Get-D3D12.cmd` once.** Windows 10's own Direct3D 12 stops
-at shader model 6.5 and refuses every translated pipeline. `Get-D3D12.cmd`
-downloads Microsoft's newer runtime (the D3D12 Agility SDK 1.614.1, about 22
-MB, from nuget.org, checked against its SHA-256 and Microsoft's signature) into
-`target\diag\D3D12\`, and `leonida.exe` asks Windows for it
-(`apps\leonida\src\agility.rs`: it exports `D3D12SDKVersion`, set to the version
-of the `D3D12Core.dll` there, and `D3D12SDKPath`). Windows 11 needs nothing:
-where no such folder is there, the exe asks for Windows' own runtime.
-`scripts\play-nvidia.ps1` stops with this hint on Windows 10 without the folder.
-`-ForceSM66` (the launcher's **Force SM6.6 report** button) skips that stop and sets
-`LEONIDA_FORCE_SM66=1`, which makes the shader checks report SM6.6. It does not
-change the runtime's DXIL support: without `Get-D3D12.cmd`, pipeline creation
-can still be refused.
-
-**For DLSS and DLSS frame generation, run `Get-NVIDIA-DLSS.cmd` once** (double
-click it, or `Get-NVIDIA-DLSS.cmd -NoStreamline` for DLSS alone). It downloads
-the few NVIDIA files they need, about 70 MB, from NVIDIA's own GitHub
-([NVIDIA/DLSS](https://github.com/NVIDIA/DLSS),
-[NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline)) into
-`nvidia-sdk\` (git-ignored), and the next start builds the layer again with
-DLSS in it (about a minute). Those files are NVIDIA's, under NVIDIA's licences,
-which are saved beside them; this repository does not carry them and may not.
-A build with DLSS links NVIDIA's loader library: it is for your own use, not
-for passing on.
-
-Without that step the game runs all the same: its 720p picture is stretched to
-the screen instead of going through DLSS (softer), and there is no DLSS frame
-generation. Nothing is downloaded unless you run that file.
-
-`scripts\play-nvidia.ps1` starts a copy of the build named `leonida_sm.exe`, so
-NVIDIA Smooth Motion applies every time once it is turned on for that exe in the
-NVIDIA App. `-NoSmoothMotion` runs `leonida.exe` itself; `-SeriesX` uses the
-Series X profile (sharper, much slower; DLSS there with `-Dlss`); `-Quality` gives fewer
-stretched bodies, slower; `-RayTracing` turns the title's real ray tracing on.
-The fork's own `scripts\play.ps1` is still there for AMD cards.
-
-### Keyboard and mouse
-
-The game itself only knows an Xbox controller, so the keyboard and mouse press that controller's buttons for you,
-laid out as in Grand Theft Auto V on PC. Click in the game's window once to give it the mouse (that click is not a
-shot); Esc pauses and frees the mouse again.
-
-| | on foot | in a vehicle |
-|---|---|---|
-| W A S D | move | W accelerate, S brake and reverse, A D steer |
-| mouse | look around | look around |
-| left mouse button | shoot | shoot from the vehicle |
-| right mouse button | aim | (nothing yet) |
-| Space | jump, climb | handbrake |
-| Left Shift | run | lean forward on a bike (also Num 8) |
-| Left Ctrl | crouch | lean back on a bike (also Num 5) |
-| F | get into a vehicle | get out |
-| E | interact | horn |
-| Q | take cover | radio |
-| R | reload, melee | (the same button) |
-| X, H | | duck, headlights |
-| Tab | weapon wheel (hold) | weapon wheel |
-| C | look behind | look behind |
-| M | map | map |
-| Esc or P | pause | pause |
-| arrow keys | phone (up) and its menus; down, left and right are the HUD, the radio and the partner menu | the same |
-| Enter, Backspace | accept, back (phone and menus) | the same |
-| Z | HUD and objective | the same |
-
-A key you were holding when you got in or out counts again once you have let it go and pressed it again: W held
-while climbing in does not drive off by itself, and a held mouse button does not start to fire.
-
-The runtime reads from the game whether you are in a vehicle. Where it cannot (another version of the game), the
-keys stay the on-foot ones and **Caps Lock** is the switch: press it once you sit in a vehicle for the driving keys,
-and again, or F to get out, for the on-foot keys. Without it a vehicle still drives the old way: left mouse button
-accelerates, right mouse button brakes. Should the runtime get it wrong, `-More @{LEONIDA_PLAYER_VEHICLE_AT='off'}`
-stops it reading and leaves the switch to Caps Lock.
-
-Not bound, because it is not known yet which controller button does it in this game: V (camera), G (grenade), the
-number keys and the mouse wheel (weapons), aiming from a vehicle. A controller keeps working beside the keyboard at
-all times. `LEONIDA_KBM=classic` (with `-More @{LEONIDA_KBM='classic'}`) brings back the keys of before; the
-details, the mouse settings and the other switches are in [docs/gameinput.md](../docs/gameinput.md).
-
-### Picking a resolution
-
-There is one script per console and resolution in `scripts\`. Each one runs
-`play-nvidia.ps1` with `-Resolution` set, and takes the same `-Exe` path and
-other switches:
-
-```powershell
-scripts\play-S-720p.ps1 -Exe <path of your copy's executable>
-scripts\play-X-1080p.ps1 -Exe <path of your copy's executable> -Quality
-```
-
-The resolution is the height the 3D world is drawn at. The title's own
-upscaler then stretches it to the console's output, and menus, the HUD and
-subtitles stay sharp either way. Series S outputs 1920x1080 and Series X
-3840x2160, so the same height is a different render scale on each:
-
-| Script | Console | World drawn at | Render scale | Tested on the RTX 5070 |
-|---|---|---|---|---|
-| `play-S-1080p.ps1` | Series S | 1920x1080 | 1.0 | **crashes at start** (the title stops at a breakpoint; also reported on an RTX 2080) |
-| `play-S-720p.ps1` | Series S | 1280x720 | 0.667 | not yet |
-| `play-S-540p.ps1` | Series S | 960x540 | 0.5 | yes: the default, about 18-22 fps |
-| `play-S-480p.ps1` | Series S | 853x480 | 0.444 | not yet |
-| `play-X-2160p.ps1` | Series X | 3840x2160 | 1.0 | yes, about 6 fps |
-| `play-X-1440p.ps1` | Series X | 2560x1440 | 0.667 | not yet |
-| `play-X-1080p.ps1` | Series X | 1920x1080 | 0.5 | yes: the `-SeriesX` default, about 7 fps |
-| `play-X-720p.ps1` | Series X | 1280x720 | 0.333 | not yet |
-| `play-X-540p.ps1` | Series X | 960x540 | 0.25 | not yet |
-| `play-X-480p.ps1` | Series X | 853x480 | 0.222 | not yet |
-
-What to expect:
-
-- **Lower is faster, up to a point.** On this machine the frame time is mostly
-  the CPU preparing the GPU's work (about 33 ms a frame on Series S), not the
-  GPU drawing pixels. Going below 540p saves GPU time, but the frame rate stops
-  rising once the CPU is the limit.
-- **Series S is much faster than Series X at the same resolution.** The console
-  profile changes far more than resolution: the title picks the smaller
-  console's level of detail, effects and memory budgets. `play-S-540p` and
-  `play-X-540p` draw the same number of pixels, but the Series X one does
-  more work for each frame.
-- **Lower is softer and smears more.** The title's temporal upscaler rebuilds
-  detail from earlier frames. At low resolutions and low frame rates, fast
-  camera moves (driving, turning quickly) leave visible trails.
-- **Series S at 1080p (render scale 1.0) does not work yet.** The title stops
-  at a breakpoint as soon as it starts, on a 12 GB card too, so it is not video
-  memory. Use 720p or lower on Series S.
-- Series S cannot go above 1080p: its output is 1080p, and the script says so
-  and stops if asked for more.
-- **16 GB RAM is the cap now: windows use at most 1024 MiB, best with resizable BAR enabled.**
-  On the tested 16 GB PC with an RTX 3060, shared GPU memory approached its
-  limit about a minute into the world (`0x8007000E`, then a driver fault).
-  The earlier 3072 MiB cap let eligible title memory windows use CPU-mapped VRAM
-  while the card had room; the current scripts clamp it to 1024 MiB to hold the
-  16 GB RAM / 8 GB VRAM budget. `-WindowsBarMB 0` disables it, and a larger value
-  in `-More` is clamped back to 1024.
-
-### More than one card, and other cards
-
-On a PC with two cards, `-Adapter` picks one by part of its name or its index
-(`-Adapter 5060`, `-Adapter '#1'`); it sets `LEONIDA_ADAPTER`, and the log says
-which card the game is on. Without it the game uses Windows' default card, the
-one the main display is on.
-
-Measured on the same PC (Ryzen 7 9800X3D), same build and settings
-(`play-S-540p`, the default), one run each in the prison prologue:
-
-| Card | Slot it sits in | fps | Preparing a frame (CPU) | On the GPU |
-|---|---|---|---|---|
-| RTX 5070 12 GB | PCIe 5.0 x16, drives the display | 19.3 | 34 ms | 4.6 ms |
-| RTX 5060 Ti 16 GB | PCIe 4.0 x4, no display attached | 14.9 | 50 ms | 5.4 ms |
-
-The GPU work itself is close; the gap is in preparing frames, mostly copies of
-title memory to and from the card. This layer moves tens of MB a frame, so the
-link to the card matters: the 5060 Ti here has about an eighth of the 5070's
-bandwidth, and its finished frames are also copied to the 5070 to be shown.
-In a full-speed slot with the display on it, a 5060 Ti should land closer to
-the 5070. Neither run lost the device; both refused the same 7 programs.
-
-`-Resolution` works on `play-nvidia.ps1` itself too
-(`-Resolution 720 -SeriesX`), and `-More @{LEONIDA_RENDER_SCALE='0.6'}` still
-sets any scale from 0.2 to 1.0.
-
-Before the first run, ahead of time (both can be stopped and go on later):
-
-```powershell
-target\diag\leonida.exe shaders <the shader archives>   # every shader translated, minutes
-target\diag\leonida.exe warm --used                     # pipelines earlier runs drew with, for a new driver or build
-```
-
-Commands, debugging switches and upstream's own description:
-[docs/README-fxceless.md](docs/README-fxceless.md). Every `VICTORY_...` switch is
-described in a comment where it is read.
-
-## What is different here
-
-This fork's own changes are listed at the top of this README. Everything the
-7900 XTX fork added is kept: translation of list calls on threads
-of ours, submissions prepared and joined on a thread of ours, the write relay,
-fills done on the card, textures on their own copy queue, texture read-back
-(boats float), and frame record and replay. Its
-[docs/findings.md](docs/findings.md) has the reasons and the measurements.
+copy of the game. It is not affiliated with or endorsed by the game's
+developer or publisher.
 
 ## Credits
 
-This is a tree of other people's work with more on top. The history is kept, and
-commits taken from elsewhere name the commit and its author.
+- **[Leonida](https://github.com/Marvisak/VIctory)** by Marvisak and its
+  contributors is the base of everything here: the loader, the runtime
+  services, the Direct3D 12 back end and the shader recompiler. Licensed
+  GPL-3.0-or-later; so is this fork. Upstream's history is kept intact below
+  the single commit that carries this fork's changes.
+- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors
+  (GPL-2.0-only) was used as a reference for how the same title behaves under
+  another layer. Fixes inspired by it were written anew in Leonida's code.
+- The guard over every view of a memory page is code by **myokex**
+  ([leonida-amd](https://github.com/myokex/victory-amd), commit `c6dc4d8`), which
+  adapts pull request #115 here by Spexivus, its correction by joroyt and a part of
+  Leonida #1122 by tightfall. The read-beside fix for kernel reads into title
+  memory is by **Joshua Odom** (commit `10ea38e` of the same fork family). Both
+  are carried here unchanged apart from one merge conflict.
+- This fork's changes were developed with [Claude Code](https://claude.com/claude-code).
 
-- **[avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)**:
-  the fork this one started from, and everything in it.
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its
-  contributors: the loader, the runtime services, the Direct3D 12 back end and
-  the shader recompiler.
-- **[fxceless/victory-fork](https://github.com/fxceless/victory-fork)**: the fork
-  the 7900 XTX one started from, the people whose pull requests it carries,
-  pull request 1189 (Tissma95) for the Series S interface plane, 927
-  (tippythetaidum) for the face network and 1216 (GamingRipperDoc) for the
-  marked constant buffer slots.
-- **[DexNom/VIctory](https://github.com/DexNom/VIctory)**: ray tracing fixes,
-  cube gradients, sparse textures.
-- **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)**:
-  the ambient light idea, pipeline workers, and work by romainhedouin.
-- **[FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY)**.
-- **[myokex/victory-amd](https://github.com/myokex/victory-amd)**: the guard over
-  every view of a page (with Spexivus, joroyt and tightfall), and Joshua Odom's
-  reads into title memory.
-- **Geckomacabre** and **cxy0072019-sketch**: the texture read-back.
-- **[ReZOnGithub/VIctory-lap](https://github.com/ReZOnGithub/VIctory-lap)** (GPL-3.0-or-later): a list's
-  fronts found once at its close and joined lean (0ced255, 91ca3fd, 9ea4cac), a submission's own bytes
-  copied beside its recording (003e55a), and what the submitting thread waits for translated first
-  (ac97e48).
-- **[XCL](https://github.com/xcl-dev/xcl)** (GPL-2.0-only) was read for how the same
-  title behaves under another layer; no code of it is here.
-- This fork's changes were made with [Claude Code](https://claude.com/claude-code).
+## Status of this fork (2026-11-25)
+
+**Not playable yet: 2.5 to 4 frames per second, and shadowed areas are black.**
+Tested on one machine: Windows 11, Intel i7-14700KF, NVIDIA RTX 4070 12 GB,
+32 GB RAM. The Series X profile is used throughout.
+
+| Stage | State in this fork |
+|-------|--------------------|
+| Boot, menus, start screen | works, 30 fps (as upstream) |
+| Opening cutscene | plays from start to finish, in order, lit: title cards, credits cards, night and dusk shots |
+| Saves | the game autosaves a checkpoint and loads it again |
+| First gameplay scene (the prologue) | renders: characters, textures, sky, sunlit exterior; HUD, pause menu and pad input work |
+| Light in shadow | missing: the game's ray-traced bounce light and ray-traced lamp and sun shadows do not run yet, so anything the sun does not hit directly is black |
+| Frame rate in the world | 2-4 fps: 420-450 ms per frame by default, 240-350 ms with the newer switches (`LEONIDA_RELAY=2`, or `LEONIDA_LATE_WAIT=3 LEONIDA_WIDE_BACK=1 LEONIDA_CARD_BUFFERS_MIN_MB=1 LEONIDA_CARD_BUFFERS_MB=1024`); it started at 3-6 seconds per frame |
+| Stability | no driver hang or device loss in normal runs (a hang introduced by the wave64 update was found and fixed: its barrier form for 64-lane programs is now off unless `LEONIDA_WAVE_WIDE=1`) |
+
+### Newest (2026-11-25, later the same day)
+
+**Update, 2026-11-25 afternoon: what a frame is made of, measured, and two
+changes that hold.** First rooms, about 3,850 draws a frame: 104 ms a frame
+(9.6 frames a second) with the first two changes below, 97 ms (10.3)
+with all of them, from about 120 ms in the morning. Still far from the console's 33 ms.
+- How the title paces itself (new meters in `fence.rs` and
+  `console_insn.rs`): it never asks for an event. Each frame begins with
+  one small submission and a signal, and a title thread then waits for
+  that fence value by reading it in memory with `monitorx` / `mwaitx`
+  (AMD-only: about 280,000 emulated exceptions a second on an Intel
+  processor, all from this wait). The value is set when the layer has
+  finished the whole frame before. So a frame is the time the layer needs
+  for one frame's burst of submissions plus about 20 ms of the title's
+  own; putting presents behind the line, or giving the title's threads
+  more processors, changes nothing (both measured).
+- Two walls stand side by side and both are full: the layer's submit
+  thread (about 95 ms of a 120 ms frame in the morning) and the card
+  (about 102 ms busy, by a timestamp pair around every host list:
+  `cardmeter.rs`). Taking time off one alone moved the frame by 0 to 7 %.
+- `LEONIDA_JOIN_PARTS=1` (off by default): the title's lists wait for
+  memory values, which cut its ~15 submissions a frame into ~29 parts;
+  parts that follow one another now go to the host as one submission
+  (9 a frame), the same lists in the same order. About 6 %.
+- `LEONIDA_BACK_OWN_VIEW=1` (off by default): what shaders wrote goes
+  back into title view memory through a view of the layer's own, so the
+  copy that wrote it is not read in again. About 9 % (submit thread 93 ->
+  81 ms a frame, 104 -> 80 MB a frame checked). A CORRECTION: an earlier
+  run seemed to show washed-out frames with this switch; the same frames
+  turn up in about 6 of 21 runs with no switch at all (cause not known),
+  and `LEONIDA_BACK_OWN_CHECK=1` counted 0 stores gone astray in 1.36
+  million.
+- Where the card's time goes now (`LEONIDA_CARD_METER_PIPELINES=1`, a
+  table by pipeline): no pass is large. About 82 ms of the title's lists
+  are spread over ~3,400 pipeline bindings a frame; ~2,400 of the
+  indirect commands still get a clamp pass of the layer's with draw
+  windows on (960 are compute dispatches; about 1,000 are mesh records
+  the title keeps scattered through a 100 MB argument buffer, which a
+  window of records at one step cannot serve).
+- `LEONIDA_INDIRECT_GATHER=1` (off by default): a single indirect record
+  that misses its window gets a slot in a scratch buffer of its list, and
+  the list's prelude clamps all such records in one pass by a table of
+  their offsets (the clamp shader with a gather bit), where each draw had
+  a compute pass of the layer's in front of it. Proved by clamping every
+  gathered record again at its draw and comparing on the card
+  (`LEONIDA_INDIRECT_WINDOW_CHECK=1`): 7.9 million records, none differed.
+  About 600 of the ~1,600 draws that missed a window are served; the
+  others come after a dispatch or a storing draw in their list. With
+  `LEONIDA_CARD_REHASH_RUNS=1`: 104 -> 97 ms a frame (10.3 frames a
+  second at 3,800 draws).
+- What the card's time is now, added up: of ~87 ms busy in a 97 ms
+  frame, the layer's own lists are ~19 ms and its clamp passes 10-20 ms;
+  about 50 ms are the title's own ~30 compute passes and its geometry at
+  2560x1440 as translated. With every pass of the layer's gone, this
+  scene would still be near 20 frames a second on this card: the
+  translated shaders have to get cheaper too.
+- The frame rate is drawn into the top left corner of every frame shown
+  (`fpsbox.rs`; `LEONIDA_FPS_COUNTER=0`: not): the window's caption has
+  it too, but a capture of the picture does not carry the caption.
+- `LEONIDA_COPY_CHANGED=1` (off by default): a refresh of a copy in the
+  card's memory sends on only the 256-byte chunks that differ from the
+  copy's CPU side. The layer's sync lists on the card fall from 12 to 8
+  ms a frame, the submit thread pays 3.6 ms for the compare and is then
+  the limit: no net gain yet.
+- HONEST LIMIT OF ALL THE ABOVE: those numbers are the scene standing
+  still. While the camera moves the title streams assets, and about half
+  the time goes to frames of ~490 ms in which the card is idle for ~330
+  ms: some 850 remaps of title memory, 260 texture uploads and 450 disk
+  reads in one frame. That is the next thing to measure and cut.
+- Measured and found to give nothing (switches left in, off):
+  `LEONIDA_REFRESH_ONCE`, `LEONIDA_ASYNC_PRESENT`, `LEONIDA_VIEW_KNOWN`,
+  `LEONIDA_SPREAD`, `LEONIDA_QUEUE2=3`, `LEONIDA_WINDOW_JUMP`. Each has an
+  `=alt` form (twenty seconds on, twenty off, each change said in the
+  log) so that one run measures both in the same scene.
+
+**Update, the same night: the first room now renders right on the test
+machine** (walls, textures, people, lamps), at 190 to 450 ms a frame (2 to 5
+frames a second): the picture work has caught up, the frame rate has not.
+What did it, on top of the list below:
+- Descriptor records the title copies into its heap as plain bytes are
+  mirrored before every submission (pull request #305 by Flyander, after
+  upstream Leonida 86a5ed6). Measured here: about 40,000 records a frame
+  that no call had announced; their host slots were empty or stale.
+- A buffer view that does not start on an element of its buffer's host
+  copy gets a copy of its own bytes instead of being refused (after
+  upstream 86a5ed6): 3 to 6 such views a frame.
+- Room on the card is kept for the render targets and buffer copies a
+  world makes in its first frame: 98 buffer copies are made (945 MB) where
+  the runs before made 1, and the processor no longer compares 550 to
+  710 MB a frame looking for shader writes (25 MB now).
+- Levels on demand ran on the card for the first time
+  (`LEONIDA_LEVELS_ON_DEMAND=1`, still off by default; with the fixes of
+  pull request #747 by AscilCH): 3.1 GB of the card not allocated for
+  texture levels the title does not hold, no device loss.
+- Guarded blocks under storage writes are opened by default; 14 more
+  shader programs translate; a program is translated with first-half
+  interpolation pairs only if it was refused for one (with that on for
+  every program, 8,551 working pixel programs came out changed).
+- Frame rate, first cuts on the processor side: the descriptor sync uses a
+  cheap fingerprint and leaves draw-table slots to their draws (the pass
+  over the heap went from 70-220 ms a frame to about 3), and memory the
+  guards already hold is not asked of the write watch (pull request #670
+  by Jonirulah). Card copies' pieces can come down inside their own
+  flights (pull request #648 by Jonirulah, `LEONIDA_CARD_FETCH_INFLIGHT=1`,
+  off by default: the copy-back thread's wait went from 181 ms a frame to
+  0 here, but the card got busier, so no gain is claimed yet). The frame is
+  still 250 to 380 ms: the card is the limit now, most of it the
+  per-record clamp before each of some 6,700 indirect draws a frame.
+- Pull request #220 (cheaper indirect draws) is IN this tree now, its
+  windows off by default (`LEONIDA_INDIRECT_WINDOW=1`). History, so nobody
+  repeats it: with windows on it lost the device three times here. Its own
+  checker (`LEONIDA_INDIRECT_WINDOW_CHECK=1`) then showed one list drawing
+  90 records of 2^24 vertices from a window, where the per-draw path lets
+  eight through; a record of 2^23 vertices an instance or more now runs
+  empty. Since that fix: eight runs with windows on, seven without a
+  device loss and one that lost the device 44 s into the world (cause not
+  found; see the driver watch below). One earlier loss after the fix had
+  the in-flight fetch (#648) on as well; do not combine the two. The
+  in-flight fetch itself measured slower here in two runs and stays off.
+- Frame rate, second night (an RTX 4070; the first room went from about
+  3.5-4 to 6-7 frames a second with ALL of the switches below; the
+  defaults are unchanged and give about 4.5-5):
+  - `LEONIDA_ASYNC_SUBMIT=1`: submissions are prepared and sent by a
+    thread of the layer, not by the title's render thread, which a
+    profile showed inside the submit path for 257 of 292 ms a frame.
+  - `LEONIDA_QUEUE2=1`: fetches of what shaders wrote go to a copy queue
+    (brought back, with the fix for a piece fetched beside a later
+    flight); the copy-back thread's wait fell from about 125 to 7 ms a
+    frame.
+  - `LEONIDA_INDIRECT_WINDOW=1`: see above.
+  - `LEONIDA_TEXTURE_NO_WAIT=1`: a texture refresh no longer waits while
+    the title remaps memory; the loading phase had 5 readings over a
+    second where it had 18.
+  - `LEONIDA_MERGE_GAP=64 LEONIDA_MERGE_RUNS=4096`: title bytes put in
+    under flights' shader writes are joined over small gaps (NOT exact:
+    read the comment at `merge_gap` before using it).
+  - On by default: fills of upload memory and read-only buffer copies no
+    longer wait for flights and are checked against what the flights then
+    wrote (`LEONIDA_FILL_WAIT=1` waits as before; no mismatch in any run
+    so far); up to 512 idle host lists and texture staging buffers are
+    reused instead of made and freed every frame.
+  - `LEONIDA_PROFILE=1` (diagnostics builds): a sampling profiler inside
+    the layer; it is how the above was found.
+- Frame rate, third session: measuring first (same RTX 4070, first room).
+  - A frame log (`LEONIDA_FRAME_LOG`, on in diagnostics builds): every
+    frame's length, and for the usual frame and each long one what it was
+    made of (the render thread's time in the present call, the submit
+    thread's work, copies, copy-back, recording, texture work, faults,
+    disk). A card meter (`LEONIDA_CARD_METER`) adds the card's time by
+    kind of list from a timestamp at each list's start and end.
+  - What they showed, windows off: a usual frame of 136 ms; the title's
+    render thread waits 77 ms of it in the present call for the submit
+    thread, which works 118 ms (copies of title memory 41, copy-back 40);
+    the card is 85-98 % busy, of about 130 ms a frame 16 ms in our lists
+    that bring card copies up to date, 10 ms in our compare lists and 102
+    ms in the title's own lists with the per-record clamp. Frame time is
+    linear in draws (about 32 microseconds a draw all-in): the title draws
+    about twice as much on some frames, which are the long ones.
+  - The regular dips of earlier test runs were the test harness: a saved
+    frame (`LEONIDA_CAPTURE_WORLD`, every 8th world frame) is read back
+    and written as a PNG inside the present, 235 ms each.
+    `LEONIDA_CAPTURE_WORLD_EVERY=64` for runs that measure speed.
+  - `LEONIDA_INDIRECT_WINDOW=1` measured again with those instruments. A
+    CORRECTION: the first figures given here (6.0 against 8.9 frames a
+    second) compared two runs that stood in different scenes during the
+    measured window (about 4,300 against 1,550 draws a frame) and are
+    withdrawn. Compared at equal draws, by a line fitted to each run's
+    frame times against its draws per frame: windows off 145 ms at 4,500
+    draws and 271 ms at 10,000; windows on with `LEONIDA_COPY_PLAIN=1`
+    124 ms and 211 ms. On screen: 7-8 frames a second in the first rooms,
+    10-12 in their lighter views.
+  - A driver watch (on by default; `LEONIDA_DRIVER_WATCH=0` off): the
+    layer subscribes to the system's event log and logs every entry of a
+    display driver as it is recorded; the first one turns draw windows
+    off for the rest of the run. Every device loss here had such entries
+    2.7 to 55 seconds before the device was removed, and no run without
+    them lost its device.
+  - A copy between two title textures that share one host texture is no
+    longer recorded (the host does not allow a texture copied onto
+    itself): 402 of them in a five-minute run.
+  - The list of shader-visible heaps is a reader-writer lock (recording
+    threads waited 48 ms a frame, summed, behind the heap sync); the heap
+    sync looks at a changed page's records under one lock, fingerprint
+    first; guarded view memory is left out of a submission's write-watch
+    askings ahead (after triippywhale).
+  - `LEONIDA_COPY_PLAIN=1`: copies of title memory made in place by this
+    process, with a handler that falls back to the kernel's copy on a
+    missing page. Its first form also took the layer's one-byte "is this
+    page there" reads, 1,000 to 1,300 faults a frame, and won nothing;
+    reads under 256 bytes now stay with the kernel and a source that
+    faulted is left alone for two seconds (4 to 9 faults a frame). The
+    submit thread's kernel time fell from 44 to 20 ms a frame; the
+    picture is the same.
+  - The layer's submit and copy-back threads ask for the fast cores of a
+    hybrid processor (`LEONIDA_FAST_CORES=0`: not): the submit thread was
+    found on a slow core in 6 % of its looks, now in none of 21,059.
+    `LEONIDA_DISK_CORES=slow` (off, not measured) asks the slow cores for
+    the DirectStorage workers, which are as many as the logical
+    processors and free to run anywhere.
+  - Behind switches, built and unit-tested, not yet shown to pay:
+    `LEONIDA_REFRESH_ONCE=1`, `LEONIDA_VIEW_KNOWN=1`,
+    `LEONIDA_BACK_OWN_VIEW=1` (picture to be checked),
+    `LEONIDA_ASYNC_PRESENT=1` (the present goes behind the queue's line;
+    no gain while the card is the limit).
+  - Tried and refused: `LEONIDA_BVH_HOLD=1` holds back the 64 programs
+    that walk ray-tracing structures nothing has built; the picture loses
+    its indirect light with it, so it stays off.
+  - The process opts out of the system's efficiency mode
+    (`LEONIDA_EFFICIENCY_MODE=1` leaves it); on a hybrid processor the
+    frame log found the title's render and recording threads on fast
+    cores in every look of a run, and the layer's submit thread on a slow
+    core in 6 % of its looks.
+  Still open: the per-record clamp is most of the card's time, and the
+  copies between the PC's memory and the card's are most of the submit
+  thread's; the cause of the one device loss with windows is not known.
+  A first play session past the first rooms reached the open world and
+  lost the device there with no driver entry (reason "device removed"):
+  the card had no room for new textures from the opening cutscene on
+  (9.2 of a 10.3 GB budget on a 12 GB card; 2,073 passes made no texture
+  for lack of room; 44,613 textures let go and made again in 13 minutes).
+  Cause of that removal not known either.
+- Known and counted, not fixed yet: an indirect compute pass asks for
+  about 77,500 thread groups in x where one dispatch runs 65,535 (the
+  rest is cut off).
+
+Memory sync between the title's memory and the copies on the card:
+- **A write through one view of a physical page is seen by the copies taken
+  through its other views** (`LEONIDA_VIEW_GUARD=0` turns it off). The title
+  shows one page at several addresses and a copy was guarded at one of them
+  only. Measured on the test machine: 0.8 to 1.0 million such writes in a
+  five-minute run, every one of which used to leave a copy stale. Since it
+  went in, the first room had its walls in the later frames of 4 runs out of
+  4 (2 of 5 before); the room's very first shot still comes up without walls
+  in some runs.
+- Kernel reads into title memory are read beside and copied in, so a block
+  guarded again in between no longer fails the read.
+- Writes of the storage layer into physical pages are counted where the title
+  has those pages mapped (10,000 to 50,000 guarded blocks of copies lay under
+  them in every run) and can open the guards there:
+  `LEONIDA_PAGE_WRITES=guards` (off by default; `1`, `slots`, `all` do more).
+- Failed page-destination reads are retried (`LEONIDA_DSTORAGE_RETRIES=0` = as before).
+
+Card memory (the test card is full from the first frame of the world: 85 to
+99 % of its budget for a whole run, about 26,000 texture copies let go and
+3,400 made again in five minutes, 2.8 GB of render targets that are all in
+use):
+- Levels on demand, **off by default** (`LEONIDA_LEVELS_ON_DEMAND=1`): a
+  texture the title fills takes card memory only for the levels the title
+  holds (2.2 to 3.0 GB of the copies were levels it does not hold). Its test
+  runs on the software adapter; it has not run on a card yet.
+- Refused texture slots are held back for a few seconds so that a pass
+  reaches the slots behind them (`LEONIDA_FULL_CARD_PASS=0` = as before);
+  room can be kept for the card copies of title buffers
+  (`LEONIDA_CARD_ROOM_FOR_BUFFERS=1`, off).
+
+Tools and diagnostics:
+- `leonida translate <shader file> --warm all --jobs N` translates every
+  shader ahead of a run, on the processor only (about 4.5 to 6.5 minutes
+  here); the shader cache is keyed on the translator's source, so a new
+  build that does not touch the translator starts warm.
+- Counters, all off or diagnostics-only: `LEONIDA_MERGE_RACE=1` (title bytes
+  a copy-back is about to put back to older values: none found in 138,000
+  copy-backs), `LEONIDA_WALLS_TRACE`, `LEONIDA_CARD_ACCOUNTING`, and a census
+  of the copies the texture sweep never lets go.
+
+### What this fork changed (summary)
+
+Rendering:
+- Meshlet culling read its scene buffers as the wrong kind of view, so the world drew almost nothing; fixed.
+- Per-draw descriptor tables could run out, after which draws used slots never made for them and the card hung; fixed.
+- Light packed by the game's compute shaders was read back through empty copies (sky, probes, fog); fixed for every mip level and layer.
+- The fog reconstruction, shadow-mask, hair, blend-shape skinning, fire and several material programs did not translate; fixed.
+- Gathers at a named mip level (with and without an offset) read level 0; fixed.
+- Implicit-level samples outside pixel shaders produced invalid DXIL in 730 compute programs; fixed.
+- Rectangle lists, depth and stencil twins for depth textures written by compute, texture read-backs.
+- Ray tracing, in progress and off by default: the game's own structure-builder programs translate, title memory can be read by raw address from shaders, the hardware ray/box and ray/triangle test is emulated in DXIL (checked against a reference on the GPU), and 59 of the 64 trace programs translate. Nothing is lit by it yet. See [docs/fork-ray-tracing.md](docs/fork-ray-tracing.md).
+- Shader translation over the title's whole shader pack, RTX 5090 (32-lane waves), `leonida translate --validate --pipelines`: 25,682 of 25,953 programs translate, validate and get a pipeline, against 25,452 at 9376fd6 (compute 2,729 of 2,734, mesh 8,694 of 8,765, pixel all 12,067, vertex all 2,192). What is left: the 195 unused voxel geometry stages, five ray-trace programs, and 71 mesh programs as translated alone (linked for their pipelines, below).
+- Console wave64 compute programs on a GPU with 32-lane waves run in a paired form where the host refused them (they asked for 64-lane waves) or where only an approximate per-half form took them: one host wave for each console wave, each thread two of its lanes. The screen-space tracing tiles, particles, decal trails, hair shadow masks and three structure-builder programs get pipelines, and 36 programs in which each half-wave counted, ORed or elected over its own 32 lanes run as on the console, at about 2.9 times their DXIL size (not timed in a run yet). `LEONIDA_WAVE_PAIRS=0` turns it off.
+- Mesh programs whose outputs pass D3D12's 32 KiB as translated alone (71: pedestrian, vehicle and prop transforms) are linked with the pixel program of each pipeline, so that the mesh program writes only what that program reads (`LEONIDA_MESH_LINK=0` turns it off). Offline, 710 such pairs link, validate and get a pipeline.
+- Also translated now: a float beside an integer or the front face in one signature register (one interpolation mode per register, rows in the validator's order), immediate samplers chosen by a uniform branch, pixel programs ordered by primitive (on rasterizer-ordered views), whole-wave sections that a jump splits, 64-bit floats and their wave sums, descriptors read only for their size, a subtraction on group-shared memory (NVIDIA refuses the atomic; a compare-exchange loop). Loops of ray-testing programs stop at 1,024 iterations while the builder is off (shadow mask 11.7 → 2.4 ms a frame).
+
+Speed and memory:
+- Waits for memory values, write-watch queries and page queries no longer walk page tables per call.
+- Large title buffers get a copy in card memory, with shader writes found by hashing on the card.
+- Submissions can be sent ahead of the wait for the card (`LEONIDA_LATE_WAIT`), with a relay thread that lands results as the card finishes (`LEONIDA_RELAY`): in a first five-minute run the card's idle time behind the submitting thread fell from about 136 to 30 ms per frame.
+- Title memory can be opened as a graphics heap so that buffers are used in place instead of copied (`LEONIDA_INPLACE`, first stage only; a probe confirmed the approach on the test GPU).
+- The bindless texture queue no longer uploads stale views; the view table no longer grows without bound; the pipeline library is mapped instead of read into memory.
+- An intermittent device loss was traced to the pipeline library file being replaced while mapped; fixed.
+- On 8 GB cards, `LEONIDA_TEXTURE_DROP_MIPS=1` leaves out the largest level of the 2D textures the title fills (they keep about a quarter of their bytes), so the textures picked by index fit in the card's memory budget: on an RTX 4060 Ti 8 GB, about 210 ms a frame in the first room instead of about 430, with 6,000 textures waiting instead of 15,000. Off by default.
+
+- Translated shaders get clean-up passes over the finished module (dead code, constant folding, reuse of values, branch facts); the pack's host instruction count falls by about 43 %, worth about 20 ms of GPU time per frame on the test machine (`LEONIDA_SHADER_OPT=0` turns them off).
+
+Most of the newer speed changes sit behind environment switches that are off
+by default (`LEONIDA_LATE_WAIT`, `LEONIDA_RELAY`, `LEONIDA_WIDE_BACK`,
+`LEONIDA_CARD_BUFFERS_MIN_MB`, `LEONIDA_INPLACE`, `LEONIDA_BVH_BUILDER`, ...).
+Each is described in a comment where it is read.
+
+### Known problems
+
+- Everything in shadow is black (see above).
+- The interior of the first gameplay room is sometimes not drawn after the cutscene hands over to gameplay.
+- Around 24 GB of memory is in use during play.
+- A few style lints are switched off for this fork in the workspace `Cargo.toml` until the newer code is tidied.
+- Many changes here are specific to this title and this GPU, and some are marked `shortcut:` in the code where they approximate what the console does.
+
+Everything below this line is upstream Leonida's own README, unchanged; its
+status section describes upstream, not this fork.
+
+---
+
+# Leonida
+
+Runs the title (Xbox Series X|S) natively on Windows, from files
+the user supplies.
+
+The title's x86-64 code runs unchanged inside our process; Leonida supplies
+the platform underneath it and converts the title's data, ahead of time where
+it can and on first use where it must (shaders). See
+[docs/architecture.md](docs/architecture.md).
+
+## Status (2026-11-23)
+
+**Not playable yet.** The title boots, runs its menus at its own 30 fps and
+loads the world, where rendering fails.
+
+| Stage | State |
+|-------|-------|
+| Boot, first-boot screens (accessibility, language, settings, legal) | works, 30 fps |
+| Intro video with sound | works |
+| Start screen, profile and saves | works |
+| Loading into the world (about 50 s) | works |
+| The world (first mission's intro) | reached and runs with indirect draws; its title card renders, the scene after it is still dark; 0.5-1.8 s per frame |
+
+Tested on one machine: Windows 11, AMD RX 6700 XT.
+
+> **Warning.** Entering the world on a real GPU can currently hang it, and
+> Windows then resets the display driver (every monitor goes black for a
+> moment). To look further, use a diagnostics build with
+> `LEONIDA_D3D12_WARP=1`, which renders on the software adapter.
+
+What each part does today and what it still needs:
+
+| Subsystem | Today | Needs |
+|-----------|-------|-------|
+| Loader | Runs the title's executable and its DLLs in our process; crash reports name the faulting code and are kept in `crashes.log` | – |
+| Runtime services | One signed-in offline user, licences, packages, saves that survive a kill at any step, text entry dialog | Speech is silent; the dialog and relaunch are untested live |
+| Network | Offline by design: the title cannot reach the network | – |
+| Files and streaming | Archives and streamed data read, zlib and BCPack decoded in parallel | Loading is limited by writes into title memory |
+| Input | XInput pads, keyboard, keyboard stand-in pad | Trigger rumble |
+| Audio | Menu, video and loading sound; XMA voices and Opus streams decode | Reverb is silent; Opus results unverified against the title |
+| GPU: menus | Draws, compute and presentation on host D3D12; only changed title memory is copied | Frame pacing drifts on one screen in release builds |
+| GPU: world | Mesh pipelines, shader-written buffers, descriptor lifetimes, indirect execution (arguments clamped), pipelines made by worker threads and kept on disk | Most of the scene is still missing (untranslated shaders drop draws); frames take seconds; real queries, depth bounds, HDR and scaling are missing |
+| Shaders | Console GPU code recompiled to DXIL at first use, cached on disk. Menus: all. World: mesh 8,191 of 8,506, vertex/pixel 10,617 of 12,346, compute 1,643 of 2,539 | 64-bit image atomics, merged geometry stages, the ray-tracing builder's shaders; some compute programs need a GPU with 64-lane waves |
+| Textures | Console tiled layouts and detiling for the modes the title uses | Render-target metadata planes |
+| Series S mode | Runs through the menus to the loading screen | The world, as above |
+
+## Getting started
+
+Requirements: Windows 10/11 x64, a CPU with AVX2, a Direct3D 12 GPU with
+shader model 6.6 (and mesh shaders for the world), Rust (pinned in
+`rust-toolchain.toml`).
+
+The title also needs several GiB of available Windows commit at startup.
+Check **Committed** under **Task Manager → Performance → Memory**. If
+`crashes.log` reports Windows error 1455, close other applications or increase
+the Windows paging file size, then retry.
+
+```powershell
+cargo xtask install-hooks                # asset-policy check on every commit
+copy leonida.example.toml leonida.toml   # then set your paths (outside the repo)
+cargo test --workspace                   # needs no game data
+cargo run -p leonida -- config           # check your paths
+```
+
+Run the title:
+
+```powershell
+cargo build --release -p leonida
+target\release\leonida.exe run <game dir>\<the title's exe> --execute
+```
+
+The window caption shows the framerate. Saves, settings and `crashes.log`
+are kept under the data folder (default `%LOCALAPPDATA%\leonida\data`), derived
+data under the cache folder.
+
+Input: XInput pads. With none connected the keyboard is a pad while the
+title's window has focus:
+
+| Keys | Pad |
+|------|-----|
+| W A S D / I J K L | left / right stick |
+| arrows | D-pad |
+| Enter, Backspace, X, Y | A, B, X, Y |
+| Q / E, Z / C | shoulders, triggers |
+| F / H | stick clicks |
+| Esc, Tab | Menu, View |
+
+## Commands
+
+```
+leonida inspect <exe|dll> [--imports] [--exports]
+leonida census [paths...] [--missing] [--strict]
+leonida lib-exports <import.lib> [--list]
+leonida shader-info [paths...] [--verbose] [--disasm]
+leonida translate [paths...] [--validate] [--pipelines] [--list] [--jobs N]
+leonida run <exe> [--execute] [--unimplemented trap|zero] [--strict]
+            [--console series-x|series-s] [-- <title arguments>]
+leonida config
+```
+
+Logging: `LEONIDA_LOG=leonida_loader=trace,info` (a release build logs
+info and above).
+
+## Debugging
+
+A release build has no debugging aids. Build them in with
+
+```powershell
+cargo build --profile diag -p leonida --features diagnostics   # target\diag\leonida.exe
+```
+
+| Variable | Effect |
+|----------|--------|
+| `LEONIDA_LOG=<target>=debug,...` | debug and trace output |
+| `LEONIDA_STACKS=20,60` | every thread's stack at those seconds |
+| `LEONIDA_WATCH=<rva>,...` | logs a title u32 when it changes |
+| `LEONIDA_KEYS=30:Enter,35:X` | presses keys at those seconds, focus or not |
+| `LEONIDA_CRASH_SAVE=<rva>:<len>,...` | saves title memory to the cache folder on a crash |
+| `LEONIDA_CAPTURE=<dir>` | saves presented frames (powers of two, or `LEONIDA_CAPTURE_FRAMES=<list>`) |
+| `LEONIDA_DUMP_TARGETS=1` | with the two above, saves every render target of those frames |
+| `LEONIDA_D3D12_DEBUG=1` | host debug layer |
+| `LEONIDA_D3D12_GBV=1` | with the above, GPU-based validation (bad descriptor use reported, not faulted; slow) |
+| `LEONIDA_D3D12_DRED=1` | on a GPU failure, the allocation hit and the commands in flight |
+| `LEONIDA_PIPELINE_WAIT_MS=24` | reduce the per-frame wait for background pipeline creation from the default of 500 ms. A draw can be omitted until its pipeline is ready |
+| `LEONIDA_SKIP_PIPELINES=<hash>,...` | omit draws and dispatches, including indirect ones, whose pipeline contains a listed 16-digit shader hash |
+| `LEONIDA_GPU_TIMING=1` | with the above, each list of a submission run and timed on its own; slow lists logged with their slowest commands |
+| `LEONIDA_D3D12_WARP=1` | host device on the software adapter (slow; cannot reset the driver) |
+| `LEONIDA_SHADER_LOOP_LIMIT=<n>` | translated shader loops stop after `n` iterations per lane instead of 2^20 (own shader cache entries); if a lower `n` makes world frames much faster, loops hitting the limit are what makes them slow |
+| `LEONIDA_MESH_LINK=0` | a mesh pipeline whose mesh program's outputs pass 32 KiB is made of the shared translations, as before, not of the pair linked for it |
+| `LEONIDA_AUDIO_CAPTURE=<file.wav>` | records what the title plays (our process only) |
+| `LEONIDA_XMA_DUMP=<dir>` | saves the first 32 XMA voices' context and input |
+
+Every build appends crashes and host GPU failures to `crashes.log` in the
+title's data folder.
 
 ## License
 
-GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE); the one file that is not
-covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+GPL-3.0-or-later. See [LICENSE](LICENSE).

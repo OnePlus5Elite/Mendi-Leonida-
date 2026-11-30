@@ -51,11 +51,21 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("extra", got)
         self.assertEqual(launcher.normalise([1]), launcher.DEFAULTS)
 
-    def test_game_folder_check(self):
+    def test_game_folder_check_finds_the_launch_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertFalse(launcher.game_exe_present(tmp))
             Path(tmp, launcher.EXPECTED_EXE).write_bytes(b"")
             self.assertTrue(launcher.game_exe_present(tmp))
+            self.assertEqual(launcher.game_exe_name(tmp), launcher.EXPECTED_EXE)
+            with tempfile.TemporaryDirectory() as other:
+                Path(other, "setup.exe").write_bytes(b"")
+                game = Path(other, "Game")
+                game.mkdir()
+                Path(game, "MyGame.exe").write_bytes(b"x")
+                Path(game, "MicrosoftGame.config").write_text("", encoding="utf-8")
+                self.assertEqual(launcher.game_exe_name(str(other)), "MyGame.exe")
+                self.assertTrue(launcher.game_exe_present(str(game / "MyGame.exe")))
+                self.assertFalse(launcher.game_exe_present(str(game / "MicrosoftGame.config")))
             self.assertFalse(launcher.game_exe_present(""))
 
 
@@ -108,31 +118,36 @@ class CommandTests(unittest.TestCase):
         self.assertIn("$Game", text)
         self.assertIn("$Data", text)
         self.assertIn("$Saves", text)
+        self.assertIn("Find-GameExe", text)
+        self.assertIn("No launch executable found", text)
 
     def test_force_sm66_switch(self):
         self.assertEqual(launcher.switch_args(settings(force_sm66=True)), ["-ForceSM66"])
         self.assertEqual(launcher.switch_args(settings()), [])
         self.assertFalse(launcher.normalise({"force_sm66": "yes"})["force_sm66"])
         self.assertTrue(launcher.normalise({"force_sm66": True})["force_sm66"])
-        for name in ("scripts/play-d3d12.ps1", "d3d12/scripts/play-nvidia.ps1",
-                     "d3d12/crates/leonida-shader/src/emit/host.rs", "d3d12/crates/leonida-gpu/src/host.rs"):
-            self.assertIn("LEONIDA_FORCE_SM66" if name.endswith(".rs") else "$ForceSM66",
-                          (ROOT / name).read_text(encoding="utf-8"), name)
+        for name in ("scripts/play-d3d12.ps1", "d3d12/scripts/play-nvidia.ps1"):
+            self.assertIn("$ForceSM66", (ROOT / name).read_text(encoding="utf-8"), name)
         self.assertIn("LEONIDA_FORCE_SM66",
                       (ROOT / "d3d12/scripts/play-nvidia.ps1").read_text(encoding="utf-8"))
 
     def test_linux_command(self):
-        command = launcher.play_command(settings(game_dir="/g", series_x=True, dlss=False), repo="/r",
-                                        windows=False)
-        self.assertEqual(command, ["sh", os.path.join("/r", "scripts", "play-linux.sh"),
-                                   os.path.join("/g", launcher.EXPECTED_EXE), "--series-x"])
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp, "Game")
+            exe.mkdir()
+            exe = exe / "my-game.exe"
+            exe.write_bytes(b"")
+            command = launcher.play_command(settings(game_dir=tmp, series_x=True, dlss=False), repo="/r",
+                                            windows=False)
+        self.assertEqual(command, ["sh", os.path.join("/r", "scripts", "play-linux.sh"), str(exe), "--series-x"])
 
     def test_no_game_folder_is_refused(self):
         with self.assertRaises(ValueError):
             launcher.play_command(settings(game_dir="  "), windows=True)
 
     def test_tools(self):
-        self.assertEqual(launcher.tool_command("get_dlss", repo="R", windows=True)[:2], ["cmd", "/c"])
+        with self.assertRaises(ValueError):
+            launcher.tool_command("get_dlss", repo="R", windows=True)
         self.assertTrue(launcher.tool_command("build", repo="R", windows=True)[-1].endswith("build-nvidia.ps1"))
         with self.assertRaises(ValueError):
             launcher.tool_command("build", windows=False)

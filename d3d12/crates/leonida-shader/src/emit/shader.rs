@@ -24,40 +24,8 @@ pub const ROOT_CBV_SPACE: u32 = 1;
 /// root SRV also tells the host that the buffer views of the whole heap
 /// must be ready when it runs, not only those its tables name.
 pub const SLOT_STRIDES: u8 = 255;
-/// The same table of strides and format kinds as [`SLOT_STRIDES`], bound for
-/// shaders that only inspect views from descriptor tables (`RootType::Table`).
-/// Kept distinct from [`SLOT_STRIDES`] so the host binds the table without
-/// running the full bindless heap buffer sweep.
-pub const SLOT_TABLE_STRIDES: u8 = 252;
-/// The bits of a [`SLOT_STRIDES`] dword that hold the stride.
-pub const VIEW_STRIDE_BITS: u32 = (1 << 30) - 1;
-/// In a [`SLOT_STRIDES`] dword: a typed buffer view of an integer format
-/// (`UINT` or `SINT`), whose 16-bit typed accesses (`_d16`) pass bits.
-/// (After Leonida 4243a96a.)
-pub const VIEW_INTEGER: u32 = 1 << 31;
-/// With [`VIEW_INTEGER`]: a signed (`SINT`) format.
-pub const VIEW_SIGNED: u32 = 1 << 30;
 /// Dwords of the [`SLOT_STRIDES`] buffer: heap indices are clamped to it.
 pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
-/// LOCAL (port of fxceless/victory-fork PR #1216, GamingRipperDoc): the
-/// [`SLOT_STRIDES`] dword of a slot that holds a constant buffer view (a
-/// stride no buffer has, no kind bits). A program reads a slot it picks as a
-/// constant buffer only where this mark is; a slot whose dword is 0 holds
-/// neither a buffer nor a constant buffer, and the read gives zeros. Read as
-/// a constant buffer, a texture's descriptor is taken as a buffer's: the
-/// meshlet culling `_Prev` passes then read whatever lies at a made-up
-/// address (a page fault on AMD).
-/// `LEONIDA_CONSTANT_MARKS=1` turns it on. Off by default here (on in the
-/// PR): not yet run in the game on this tree, where a constant buffer slot
-/// whose mark is not written yet would read zeros.
-pub const SLOT_STRIDE_CONSTANT: u32 = VIEW_STRIDE_BITS;
-
-/// Whether [`SLOT_STRIDE_CONSTANT`] is in use: read once, by the host and
-/// the translator alike.
-pub fn constant_marks() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LEONIDA_CONSTANT_MARKS").is_some_and(|v| v == "1"))
-}
 
 /// Title memory by address (`resource::MEMORY`): console code reads and
 /// writes through raw 40-bit addresses it takes from root constants,
@@ -69,8 +37,7 @@ pub fn constant_marks() -> bool {
 /// - the root SRV `t<SLOT_MEMORY>` in [`ROOT_CBV_SPACE`] is a directory of
 ///   [`MEMORY_PAGES`] entries of two dwords, one per 64 KiB of title
 ///   address space: the number of the host copy holding that page (0: none
-///   yet; with [`MEMORY_READ_ONLY`]: stores there are dropped) and the page's
-///   byte offset in that copy;
+///   yet) and the page's byte offset in that copy;
 /// - copy `n` is the raw buffer view at view-heap slot `base + n`, `base`
 ///   the user-data dword of kind [`USER_MEMORY_BASE`]; slot `base` itself
 ///   reads zeros and drops writes;
@@ -82,9 +49,6 @@ pub const SLOT_MEMORY: u8 = 254;
 pub const SLOT_FAULTS: u8 = 253;
 /// Entries of the [`SLOT_MEMORY`] directory: title addresses below 128 GiB.
 pub const MEMORY_PAGES: u32 = 1 << 21;
-/// In a directory entry's first dword: shaders do not store there by address
-/// (a title buffer the structure builder has not been given to write).
-pub const MEMORY_READ_ONLY: u32 = 1 << 31;
 /// Dwords of the [`SLOT_FAULTS`] buffer.
 pub const MEMORY_FAULTS: u32 = 4096;
 /// `RootType::Other` code of a user-data dword the host computes: the view
@@ -102,114 +66,16 @@ pub const USER_VIEW_ADDRESS: u32 = 0x101;
 /// begins on 16 bytes of its host buffer; the console's root views begin
 /// anywhere (the structure builder's counters sit at addresses ending in
 /// 4 and c). The shader adds the dword to every byte offset through that
-/// view. Asked for every root UAV.
+/// view. Asked for every root UAV, and for the root SRVs of programs with
+/// a spilled user-data table.
 pub const USER_VIEW_BIAS: u32 = 0x103;
-/// `RootType::Other` code of a user-data dword the host computes: the low
-/// 32 bits of the title address in the root view of root parameter `slot`;
-/// [`USER_ROOT_ADDRESS`] + 1: its bits from 32 up. Programs with a spilled
-/// user-data table (the ray-tracing structure builder's) reach what their
-/// root views name as title memory by address ([`SLOT_MEMORY`]): a root view
-/// has no size, and the host's copy of what it names may end in the middle of
-/// it (a structure of megabytes crosses the 4 MiB windows).
-pub const USER_ROOT_ADDRESS: u32 = 0x104;
-/// `RootType::Other` code of a user-data dword the host sets at a dispatch
-/// counted in threads (the console's `DispatchX`): how many of the threads
-/// numbered along X run (0: all of every group). The metadata's `dword` is
-/// the group's width. Asked for by the structure builder's programs
-/// ([`crate::spill::is_spilled`]).
-pub const USER_DISPATCH_THREADS_X: u32 = 0x106;
-/// `RootType::Other` codes of the three user-data dwords the host sets at a dispatch of a program
-/// translated in packed groups (`LEONIDA_GROUP_PACK`, `lower::group_pack`): the host runs groups of
-/// `K` console groups (`K` x 32 threads) and gives the program the console's grid, from which its
-/// threads find their own group:
-///
-/// - [`USER_PACK_X`]: the console groups along X;
-/// - [`USER_PACK_Y`]: along Y;
-/// - [`USER_PACK_GROUPS`]: in all (X x Y x Z); a thread whose console group is not below it leaves.
-///
-/// The metadata's `dword` of each is `K`, which tells the host the program is packed and by how
-/// much (the translation cache holds nothing else of it). The host groups are the console groups
-/// numbered along X, Y, Z in turn, `K` to a host group: host group `h` of the grid
-/// `(min(n, 65535), ceil(n / 65535), 1)` (`n` = ceil(groups / K), [`pack_grid`]) is number
-/// `x + 65535 * y`, and its thread `t` runs console group `number * K + t / 32`.
-pub const USER_PACK_X: u32 = 0x107;
-/// See [`USER_PACK_X`].
-pub const USER_PACK_Y: u32 = 0x108;
-/// See [`USER_PACK_X`].
-pub const USER_PACK_GROUPS: u32 = 0x109;
-/// `RootType::Other` code of a user-data dword the host sets at a draw with a pixel program
-/// translated for the console's sample mask ([`super::with_pixel_mask`]): bit `i` is set when
-/// pixel `i` of each 2x2 quad is drawn, `i` = `x & 1 | (y & 1) << 1` in render-target pixels
-/// ([`quad_place`]). The console's `OMSetSampleMaskX` gives each pixel of the quad 16 sample bits;
-/// a host target of one sample keeps the pixel whose sample 0 bit is set ([`quad_pixels`]). The
-/// metadata's `slot` and `dword` are 0. (0x108 in trustno1-coder/VIctory-NVIDIA, where it was
-/// free; here it is [`USER_PACK_Y`].)
-pub const USER_PIXEL_MASK: u32 = 0x10a;
-
-/// The pixels of a 2x2 quad that the console's 64-bit sample mask (`OMSetSampleMaskX`) keeps, as
-/// [`USER_PIXEL_MASK`] holds them: bit `i` is sample 0 of pixel `i`, whose 16 samples are bits
-/// `16 * i` to `16 * i + 15` (as RDNA's `PA_SC_AA_MASK_X0Y0_X1Y0` and `_X0Y1_X1Y1` hold them, in
-/// that order: the fork's reading, not checked against a capture of the title). `None` when it
-/// keeps all four pixels: a draw without a mask, for the host. Pure.
-pub fn quad_pixels(mask: u64) -> Option<u32> {
-    let pixels = (0..4).fold(0u32, |m, i| m | (((mask >> (16 * i)) & 1) as u32) << i);
-    (pixels != 0xf).then_some(pixels)
-}
-
-/// The place in its 2x2 quad of the pixel at render-target pixel `(x, y)`, as the masked pixel
-/// program finds it from `SV_Position` (whose x and y are the pixel's centre, `x + 0.5`): the
-/// bit of [`USER_PIXEL_MASK`] that keeps it. Pure: what the translated program computes, for
-/// testing.
-pub fn quad_place(x: f32, y: f32) -> u32 {
-    (x as u32 & 1) | (y as u32 & 1) << 1
-}
-
-/// The most groups a host dispatch has along X when the grid of packed groups is folded into Y
-/// ([`pack_grid`]); the shader folds them back by this number.
-pub const PACK_FOLD: u32 = 65_535;
-
-/// What the host dispatches, and the three dwords it sets ([`USER_PACK_X`], [`USER_PACK_Y`],
-/// [`USER_PACK_GROUPS`]), for a console dispatch of `groups` run by a program packed `k` to a
-/// group. Pure.
-pub fn pack_grid(groups: [u32; 3], k: u32) -> ([u32; 3], [u32; 3]) {
-    let total = u64::from(groups[0]) * u64::from(groups[1]) * u64::from(groups[2]);
-    // (a total past 32 bits is no dispatch the title can run: the clamp keeps well below)
-    let total = total.min(u64::from(u32::MAX));
-    let n = total.div_ceil(u64::from(k.max(1)));
-    let (x, y) = if n == 0 {
-        (0, 1)
-    } else {
-        let x = n.min(u64::from(PACK_FOLD));
-        (x, n.div_ceil(x))
-    };
-    ([x as u32, y.min(u64::from(u32::MAX)) as u32, 1], [groups[0], groups[1], total as u32])
-}
-
-/// The console group (X, Y, Z) that thread `thread` of host group `(hx, hy)` runs in a program
-/// packed `k` to a group, for the console grid `groups`; `None` where it is past the grid and the
-/// thread leaves. Pure: what the translated program computes, for testing.
-pub fn pack_group(groups: [u32; 3], k: u32, host: [u32; 2], thread: u32) -> Option<[u32; 3]> {
-    let [gx, gy, _] = groups;
-    let total = u64::from(groups[0]) * u64::from(groups[1]) * u64::from(groups[2]);
-    let number = u64::from(host[0]) + u64::from(PACK_FOLD) * u64::from(host[1]);
-    let lin = number * u64::from(k) + u64::from(thread / 32);
-    if lin >= total {
-        return None;
-    }
-    let (gx, gy) = (u64::from(gx), u64::from(gy));
-    Some([(lin % gx) as u32, (lin / gx % gy) as u32, (lin / gx / gy) as u32])
-}
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
-    /// ForceEarlyDepthStencil: HLSL's `[earlydepthstencil]` (no `SFI0` bit).
-    pub const EARLY_DEPTH_STENCIL: u64 = 1 << 3;
-    pub const RAW_BUFFERS: u64 = 1 << 4;
     pub const DOUBLES: u64 = 1 << 2;
+    pub const RAW_BUFFERS: u64 = 1 << 4;
     pub const STENCIL_REF: u64 = 1 << 11;
     pub const TYPED_UAV_LOADS: u64 = 1 << 13;
-    /// Unordered views in a vertex, geometry or mesh program.
-    pub const UAVS_EVERY_STAGE: u64 = 1 << 16;
     pub const ROVS: u64 = 1 << 18;
     pub const WAVE_OPS: u64 = 1 << 19;
     pub const BARYCENTRICS: u64 = 1 << 22;
@@ -265,62 +131,6 @@ pub fn view_heap_limit() -> u32 {
     VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Where the host's raw twins of its buffer views start in its view heaps (0: there are none).
-///
-/// A buffer a shader picks from the heap by an index it computes is read as raw bytes whatever
-/// view the title has there, and the index comes from data: a record of a mesh long gone, a list
-/// entry nothing wrote. On AMD a raw load through a view that is not raw (typed, structured, a
-/// constant buffer's) has no end: it reads whatever lies there, up to 4 GiB on, and loses the
-/// device where nothing does; and a texture's descriptor read as a buffer's is a wild address.
-/// So the host keeps, for slot `i`, a raw view of the same bytes at this place + `i` (a constant
-/// buffer view of a constant buffer in a title slot, a null raw view of everything else), and
-/// shaders translated while this is set read picked buffers there, and tables' buffers that they
-/// read as raw bytes.
-/// A power of two above every slot index.
-static RAW_VIEWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-#[cfg(test)]
-thread_local! {
-    /// For a test's thread alone.
-    pub(crate) static RAW_VIEWS_HERE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
-}
-
-/// See [`RAW_VIEWS`].
-pub fn set_raw_views(first: u32) {
-    debug_assert!(first == 0 || first.is_power_of_two());
-    RAW_VIEWS.store(first, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg(test)]
-thread_local! {
-    /// For a test's thread alone: [`constants_raw`].
-    pub(crate) static CONSTANTS_RAW_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// Renderer port 5 (`LEONIDA_PORT_CBV=1`; off by default): constant buffers are read as raw
-/// bytes, a table's through the raw twin of its slot ([`raw_views`]), a root one as a root SRV,
-/// so the host can give the card the title's bytes where they are (16-byte aligned, which a
-/// constant buffer view cannot take) instead of a copy made at every submission. The host's
-/// views must follow: the twin of every constant buffer's slot a raw view of its bytes. Part of
-/// the translation: the shader cache keys on the switch.
-pub fn constants_raw() -> bool {
-    #[cfg(test)]
-    if let Some(on) = CONSTANTS_RAW_HERE.get() {
-        return on;
-    }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LEONIDA_PORT_CBV").is_ok_and(|v| v.trim() == "1"))
-}
-
-/// See [`RAW_VIEWS`]: where shaders translated now read the buffers they pick (0: in place).
-pub fn raw_views() -> u32 {
-    #[cfg(test)]
-    if let Some(first) = RAW_VIEWS_HERE.get() {
-        return first;
-    }
-    RAW_VIEWS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 pub(crate) struct Shader {
     pub m: Module,
     pub t: Types,
@@ -346,6 +156,9 @@ pub(crate) struct Shader {
     /// Root UAVs (raw buffers) read or written, likewise.
     pub root_uavs: Vec<(u8, V)>,
     pub flags: u64,
+    /// A pixel shader whose writes to views the console orders by primitive (POPS): its
+    /// heap views written or read as UAVs are rasterizer-ordered views.
+    pub ordered: bool,
     /// Heap handles made with a non-uniform index.
     pub nonuniform_handles: u32,
     /// A compute shader with this thread-group size.
@@ -354,10 +167,6 @@ pub(crate) struct Shader {
     pub wave_size: Option<u32>,
     /// Thread-group shared memory, in dwords.
     pub lds_dwords: u32,
-    /// Leonida: the console program's own LDS allocation, in dwords, where the translator keeps
-    /// words of its own after it (`lds_dwords` then larger) or packs several groups' slices: the
-    /// program's accesses are bounded by it (`lower`'s LDS operations). None: the whole array.
-    pub program_lds_dwords: Option<u32>,
     lds: Option<V>,
     main: V,
     pub entry: usize,
@@ -407,11 +216,11 @@ impl Shader {
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
             flags: 0,
+            ordered: false,
             nonuniform_handles: 0,
             threads: None,
             wave_size: None,
             lds_dwords: 0,
-            program_lds_dwords: None,
             lds: None,
             main,
             entry,
@@ -423,11 +232,6 @@ impl Shader {
     pub fn lds(&mut self) -> V {
         if let Some(g) = self.lds {
             return g;
-        }
-        if self.lds_dwords > 8192 {
-            // Leonida: D3D12 takes at most 32 KiB of group-shared memory; more makes the host
-            // refuse the pipeline with E_INVALIDARG.
-            eprintln!("LDS-OVER-32K dwords={} threads={:?}", self.lds_dwords, self.threads);
         }
         let arr = self.m.array(self.lds_dwords, self.t.i32);
         let g = self.m.global("lds", arr, 3);
@@ -603,23 +407,8 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
-        self.heap_handle_at(block, index, sampler, nonuniform, props, false)
-    }
-
-    /// [`Shader::heap_handle`]; `bounded`: the index is inside the host's heap already
-    /// ([`raw_views`]).
-    pub fn heap_handle_at(
-        &mut self,
-        block: usize,
-        index: V,
-        sampler: bool,
-        nonuniform: bool,
-        props: (u32, u32),
-        bounded: bool,
-    ) -> V {
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
-        // (the raw twins of buffer views lie past it: such an index comes bounded)
-        let limit = if bounded { 0 } else { VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed) };
+        let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
         // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
@@ -646,6 +435,13 @@ impl Shader {
         } else {
             flags::RESOURCE_HEAP
         };
+        // (bit 12 of the kind field: a UAV; bit 13: rasterizer-ordered)
+        let props = if self.ordered && !sampler && props.0 & 0x1000 != 0 {
+            self.flags |= flags::ROVS;
+            (props.0 | 0x2000, props.1)
+        } else {
+            props
+        };
         self.nonuniform_handles += u32::from(nonuniform);
         let (s, n) = (self.m.bool(sampler), self.m.bool(nonuniform));
         let h = self.op(
@@ -661,27 +457,6 @@ impl Shader {
 
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
-        if self.pixel {
-            // Reading a per-vertex value with attributeAtVertex needs a
-            // constant input, even when the source declaration was smooth.
-            // D3D requires all components packed into the same register to
-            // share a mode, including the ones the shader never reads.
-            for index in 0..self.inputs.len() {
-                let unused = &self.inputs[index];
-                if unused.kind != 0 || unused.usage != 0 || unused.row.is_none() {
-                    continue;
-                }
-                let mut modes = self.inputs.iter()
-                    .filter(|e| e.row == unused.row && e.usage != 0)
-                    .map(|e| e.interp);
-                if let Some(mode) = modes.next()
-                    && (mode == 1 || unused.comp == 9)
-                    && modes.all(|other| other == mode)
-                {
-                    self.inputs[index].interp = mode;
-                }
-            }
-        }
         let ud_size = (self.user_data * 4).next_multiple_of(16);
         self.fix_user_data_size(ud_size);
         // The clean-up, before anything is declared about the code: a
@@ -692,10 +467,11 @@ impl Shader {
             self.m.optimise(passes);
             let used = self.m.usage();
             for (flag, used) in [
-                (flags::ROVS, used.rovs),
                 (flags::WAVE_OPS, used.wave_ops),
                 (flags::INT64, used.int64),
+                (flags::DOUBLES, used.doubles),
                 (flags::TYPED_UAV_LOADS, used.typed_uav_loads),
+                (flags::ROVS, used.rovs),
                 (flags::RESOURCE_HEAP, used.heap_views),
                 (flags::SAMPLER_HEAP, used.heap_samplers),
                 (flags::ATOMIC_TYPED64 | flags::ATOMIC_HEAP64, used.atomic64),
@@ -704,13 +480,6 @@ impl Shader {
                     self.flags &= !flag;
                 }
             }
-        }
-        // Unordered views outside pixel and compute programs (memory by
-        // address), as DXC counts them: ranges declared below, not views
-        // picked from the heap (Leonida a1a2077a).
-        let compute = self.threads.is_some() && self.mesh.is_none() && self.geometry.is_none();
-        if !self.root_uavs.is_empty() && !self.pixel && !compute {
-            self.flags |= flags::UAVS_EVERY_STAGE;
         }
         let mut resources = None;
         let mut bindings = Vec::new();
@@ -1025,9 +794,6 @@ impl Shader {
         let mut features = 0u64;
         if self.flags & flags::DOUBLES != 0 {
             features |= 0x1;
-        }
-        if self.flags & flags::UAVS_EVERY_STAGE != 0 {
-            features |= 0x4;
         }
         if self.flags & flags::STENCIL_REF != 0 {
             features |= 0x200;

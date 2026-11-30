@@ -26,8 +26,6 @@ pub struct LoadedImage {
     module: HMODULE,
     path: PathBuf,
     info: ImageInfo,
-    /// Whether the original image is the Series X 1.0.2.1 executable (`hooks::BUILD_1_0_2_1`).
-    build_1_0_2_1: bool,
 }
 
 // SAFETY: HMODULE is a process-wide handle (the base address); using it from
@@ -80,41 +78,11 @@ pub fn load(prepared: &PreparedImage, dir: &Path) -> Result<LoadedImage> {
         module,
         path,
         info: prepared.info.clone(),
-        build_1_0_2_1: crate::hooks::is_build_1_0_2_1(&prepared.original_hash),
     };
     // A DLL indexes its TLS properly; only an exe assumes index 0.
     if !loaded.info.is_dll() {
         // SAFETY: just mapped, and no title code has run.
         unsafe { crate::tls::redirect(loaded.base(), &loaded.info) }?;
-    }
-    // LOCAL (leonida-perf, via our wt5): opt-in title patches, each checked against the 1.0.2.1 hash and its bytes.
-    if std::env::var_os(crate::hooks::NO_WATCHDOG_ENV).is_some() {
-        // SAFETY: just mapped, and no title code has run.
-        let applied = unsafe { crate::hooks::disarm_watchdog(loaded.base(), &prepared.original_hash) };
-        tracing::info!(applied, "title watchdog hooks ({})", crate::hooks::NO_WATCHDOG_ENV);
-    }
-    // SAFETY: just mapped, and no title code has run.
-    let levers = unsafe { crate::hooks::resolution_levers(loaded.base(), &prepared.original_hash) };
-    if levers > 0 {
-        tracing::warn!(
-            applied = levers,
-            "title resolution levers ({}, {}, {}, {})",
-            crate::hooks::RENDER_SCALE_ENV,
-            crate::hooks::OWN_UPSCALER_ENV,
-            crate::hooks::FSR_UPSCALER_ENV,
-            crate::hooks::OUTPUT_ENV
-        );
-    }
-    // Leonida: the game patches after VI-Patch (`vipatch.rs`, docs/vi_patch.md), for the title's executable
-    // only (its DLLs come here too): 60 frames a second always, the others by their switches.
-    if !loaded.info.is_dll() {
-        // SAFETY: just mapped, and no title code has run.
-        let applied = unsafe { crate::hooks::game_patches(loaded.base(), &loaded.info) };
-        tracing::info!(
-            applied,
-            "game patches: places changed (60 fps always; {}=1)",
-            crate::vipatch::NO_VIGNETTE_ENV
-        );
     }
     tracing::info!(
         base = format_args!("{:#x}", loaded.base()),
@@ -215,17 +183,16 @@ impl ImportResolver for WithTitleDlls<'_> {
 }
 
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
-    crate::publish::write_if_changed(path, bytes)
-        .with_context(|| format!("publishing {}", path.display()))
+    if std::fs::read(path).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("renaming to {}", path.display()))?;
+    Ok(())
 }
 
 impl LoadedImage {
-    /// Whether this is the 1.0.2.1 executable, whose offsets the title patches (`hooks.rs`,
-    /// `descriptor_sites`) are for.
-    pub fn is_build_1_0_2_1(&self) -> bool {
-        self.build_1_0_2_1
-    }
-
     pub fn base(&self) -> usize {
         self.module as usize
     }

@@ -35,35 +35,40 @@ class MemoryBudgetCapsTest(unittest.TestCase):
         self.assertNotIn("8192ull", source)
 
     def test_gpu_layer_caps_ram_texture_and_window_budgets(self):
-        host = read("d3d12/crates/leonida-gpu/src/host.rs")
-        self.assertIn("pub(crate) const HOST_RAM_BUDGET_BYTES: u64 = 16 * 1024 * 1024 * 1024;", host)
-        self.assertIn("pub(crate) const VIDEO_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;", host)
-        self.assertIn("ok.then_some(m.ullAvailPhys.min(HOST_RAM_BUDGET_BYTES))", host)
-        resource = read("d3d12/crates/leonida-gpu/src/resource.rs")
-        self.assertIn("mb.min(crate::host::VIDEO_BUDGET_BYTES >> 22) << 20", resource)
-        self.assertIn("fn texture_budget_is_capped_to_a_quarter_of_the_video_limit()", resource)
-        shadow = read("d3d12/crates/leonida-gpu/src/shadow.rs")
-        self.assertIn(".min(1024)", shadow)
+        script = read("d3d12/scripts/play-nvidia-8gb.ps1")
+        self.assertIn('$env:LEONIDA_TEXTURE_DROP_MIPS = "$DropMips"', script)
+        self.assertIn('$env:LEONIDA_CARD_WINDOWS_MB = "2048"', script)
+        self.assertIn('$env:LEONIDA_CARD_BUFFERS_MB = "1024"', script)
+        self.assertIn('$env:LEONIDA_RESOLUTION = $Resolution', script)
+        self.assertIn("--execute --console $Console", script)
+        self.assertIn("$launch.Console = if ($SeriesS) { 'series-s' } else { 'series-x' }",
+                      read("d3d12/scripts/play-nvidia.ps1"))
+        root = read("scripts/play-d3d12.ps1")
+        self.assertIn("launch-d3d12.log", root)
+        self.assertIn('Read-Host "Press Enter to close"', root)
+        self.assertIn("LEONIDA_TEXTURE_DROP_MIPS=2", read("d3d12/README.md"))
 
     def test_play_scripts_clamp_the_profile(self):
-        nvidia = read("d3d12/scripts/play-nvidia.ps1")
-        for setting, minimum, maximum, default in (
-            ("LEONIDA_TITLE_MEMORY_MB", 2048, 16384, 16384),
-            ("LEONIDA_BIG_COMPILE_BUDGET_MB", 0, 12288, -1),
-            ("LEONIDA_ARENA_MB", 16, 2048, 2048),
-            ("LEONIDA_TITLE_WINDOWS_MB", 0, 2048, 2048),
-            ("LEONIDA_GEOMETRY_MB", 1, 3072, 3072),
-            ("LEONIDA_TITLE_BUFFERS_MB", 0, 512, 512),
-            ("LEONIDA_CARD_BUFFERS_MB", 0, 512, 512),
-            ("LEONIDA_TEXTURE_BUDGET_MB", 0, 2048, 2048),
-            ("LEONIDA_WINDOWS_BAR_MB", 0, 1024, 1024),
+        nvidia = read("d3d12/scripts/play-nvidia-8gb.ps1")
+        for setting, value in (
+            ("LEONIDA_TEXTURE_DROP_MIPS", '"$DropMips"'),
+            ("LEONIDA_COPY_PLAIN", '"1"'),
+            ("LEONIDA_INDIRECT_GATHER", '"1"'),
+            ("LEONIDA_HEAP_WORKER", '"1"'),
+            ("LEONIDA_ALIAS_ONCE", '"1"'),
+            ("LEONIDA_JOIN_PARTS", '"1"'),
+            ("LEONIDA_BACK_OWN_VIEW", '"1"'),
+            ("LEONIDA_INDIRECT_WINDOW_DRAWS", '"1"'),
+            ("LEONIDA_GUARD_HOLES_FRAME", '"1"'),
+            ("LEONIDA_COPY_CHANGED", '"1"'),
+            ("LEONIDA_CARD_WINDOWS_MB", '"2048"'),
+            ("LEONIDA_CARD_BUFFERS_MB", '"1024"'),
+            ("LEONIDA_CLAMP_WAITS", '"0"'),
+            ("LEONIDA_WIDE_MERGE", '"1"'),
+            ("LEONIDA_RELAY_OWN_QUEUE", '"1"'),
         ):
-            self.assertIn(
-                f"Clamp-MemorySetting -Name {setting} -Minimum {minimum} -Maximum {maximum} -Default {default}",
-                nvidia,
-            )
-        self.assertIn("$settings.LEONIDA_GEOMETRY_HOST = '1'", nvidia)
-        self.assertIn("$settings.LEONIDA_WINDOWS_BAR_MB = '1024'", nvidia)
+            self.assertIn(f'$env:{setting} = {value}', nvidia)
+        self.assertNotIn("Remove-Item Env:LEONIDA_*", nvidia)
         linux = read("scripts/play-linux.sh")
         for setting, maximum, default in (
             ("LEONIDA_TITLE_MEMORY_MB", 16384, 16384),
@@ -82,7 +87,7 @@ class MemoryBudgetCapsTest(unittest.TestCase):
         self.assertIn("at most 16 GB of RAM and at most 8 GB of VRAM", read("README.md"))
         self.assertIn("16 GB RAM / 8 GB VRAM profile", read("docs/running.md"))
         self.assertIn("clamped to `2048..16384`", read("runtime/README.md"))
-        self.assertIn("16 GB of RAM and 8 GB of VRAM", read("d3d12/README.md"))
+        self.assertIn("8 GB NVIDIA GeForce (32-lane Wave32) GPUs", read("d3d12/README.md"))
 
 
 if __name__ == "__main__":

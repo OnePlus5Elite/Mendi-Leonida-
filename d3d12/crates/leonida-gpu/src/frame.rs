@@ -25,48 +25,8 @@ const ORIGIN: u32 = 0;
 const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
 
-/// LOCAL (11/26): `LEONIDA_FPS_CAP`. Unset: the title's own interval (60 frames a second with the
-/// loader's frame-rate patch, `leonida-loader`'s `vipatch.rs`, which is always on; 30 without it);
-/// `0`: none (ticks half a millisecond apart); `n`: n frames a second. The F1 menu
-/// changes it while running ([`set_cap`]). -1: not read yet; 0: the title's; else microseconds.
-static CAP_US: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
-
-fn parse_cap(value: Option<&str>) -> i64 {
-    match value.map(str::trim).and_then(|v| v.parse::<u32>().ok()) {
-        None => 0,
-        Some(0) => 500,
-        Some(n) => (1_000_000 / i64::from(n)).max(500),
-    }
-}
-
-/// The interval ticks are apart: the title's, or the cap's when one is set.
-fn capped(asked: Duration) -> Duration {
-    let mut us = CAP_US.load(Ordering::Relaxed);
-    if us < 0 {
-        us = parse_cap(std::env::var("LEONIDA_FPS_CAP").ok().as_deref());
-        CAP_US.store(us, Ordering::Relaxed);
-    }
-    if us == 0 { asked } else { Duration::from_micros(us as u64) }
-}
-
-/// The cap changed (the F1 menu): the clock goes on from now with the new interval.
-#[allow(dead_code)]
-pub(crate) fn set_cap(value: &str) {
-    CAP_US.store(parse_cap(Some(value).filter(|v| !v.is_empty())), Ordering::Relaxed);
-    let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-    if let Some(c) = clock().as_mut() {
-        c.start = Instant::now();
-        c.first = first;
-        c.interval = capped(c.asked);
-        tracing::info!(asked = ?c.asked, interval = ?c.interval, "frame interval: the cap changed");
-    }
-}
-
 struct Clock {
     start: Instant,
-    /// What the title asked for.
-    asked: Duration,
-    /// What ticks are apart ([`capped`]).
     interval: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
@@ -93,9 +53,7 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    let asked = interval;
-    let interval = capped(asked);
-    tracing::info!(?asked, ?interval, "frame interval (LEONIDA_FPS_CAP: unset the title's, 0 none, n frames a second)");
+    tracing::info!(?interval, "frame interval");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -104,7 +62,6 @@ pub(crate) extern "system" fn set_interval(
         .unwrap_or(0);
     *clock() = Some(Clock {
         start: Instant::now(),
-        asked,
         interval,
         first,
     });
@@ -127,12 +84,6 @@ pub(crate) fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 
-/// For tests of what is done once a frame.
-#[cfg(test)]
-pub(crate) fn test_advance() {
-    FRAME.fetch_add(1, Ordering::Relaxed);
-}
-
 /// Per event kind (origin, vblank, flip and later kinds): the last tick a
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -148,8 +99,7 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        asked: SIXTIETH,
-        interval: capped(SIXTIETH),
+        interval: SIXTIETH,
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();
@@ -192,7 +142,6 @@ pub(crate) extern "system" fn wait(
         tick -= 1;
         wait = Duration::ZERO;
     }
-    let _called = crate::timeline::span("the title's frame wait");
     let hr = if wait > limit {
         std::thread::sleep(limit);
         TIMEOUT
@@ -201,6 +150,12 @@ pub(crate) extern "system" fn wait(
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
+    #[cfg(windows)]
+    {
+        let us = wait.min(limit).as_micros() as u64;
+        crate::framelog::add(crate::framelog::T::PaceUs, us);
+        crate::framelog::here(crate::framelog::H::PaceUs, us);
+    }
     #[cfg(all(windows, feature = "diagnostics"))]
     {
         use crate::copystat::{C, add};
@@ -209,10 +164,6 @@ pub(crate) extern "system" fn wait(
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
-        // Leonida: with frame generation, where the title begins a frame Reflex's frame may begin
-        // (its sleep and simulation start with `LEONIDA_FG_MARKERS=1`).
-        #[cfg(windows)]
-        crate::fg::frame_begins();
         // Tokens count frames (consecutive), not ticks.
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
         if !token.is_null() {
@@ -263,8 +214,7 @@ mod tests {
         let mut second = 0;
         assert_eq!(wait(null, 0, 1_000, std::ptr::null(), 0, &mut second), S_OK);
         assert!(second > first);
-        // At the tick, not at the time-out (a busy PC may wake it late).
-        assert!(before.elapsed() <= Duration::from_millis(500));
+        assert!(before.elapsed() <= Duration::from_millis(50));
         assert_eq!(wait(null, 0, 0, std::ptr::null(), 0, &mut second), TIMEOUT);
         // Tokens count frames, a frame started early on a time-out too.
         let mut early = 0;
@@ -282,29 +232,18 @@ mod tests {
         // origin poll that times out (and starts the frame), then a
         // blocking flip wait. Each flip takes its own tick.
         const FLIP: u32 = 2;
-        // (The ticks are far apart, and it may take a few tries: a busy PC
-        // wakes a wait tens of milliseconds late at times.)
-        assert_eq!(set_interval(null, null, 60_000, 3, 0), S_OK);
+        assert_eq!(set_interval(null, null, 5_000, 3, 0), S_OK);
         let mut token = 0;
-        let mut four = || -> Vec<u64> {
-            (0..4)
-                .map(|_| {
-                    let _ = wait(null, 0, 0, std::ptr::null(), TOKEN_ON_TIMEOUT, &mut token);
-                    assert_eq!(
-                        wait(null, FLIP, u32::MAX, std::ptr::null(), 0, &mut token),
-                        S_OK
-                    );
-                    LAST[2].load(Ordering::Relaxed)
-                })
-                .collect()
-        };
-        let mut flips = four();
-        for _ in 0..10 {
-            if flips.windows(2).all(|w| w[1] == w[0] + 1) {
-                break;
-            }
-            flips = four();
-        }
+        let flips: Vec<u64> = (0..4)
+            .map(|_| {
+                let _ = wait(null, 0, 0, std::ptr::null(), TOKEN_ON_TIMEOUT, &mut token);
+                assert_eq!(
+                    wait(null, FLIP, u32::MAX, std::ptr::null(), 0, &mut token),
+                    S_OK
+                );
+                LAST[2].load(Ordering::Relaxed)
+            })
+            .collect();
         assert!(flips.windows(2).all(|w| w[1] == w[0] + 1), "{flips:?}");
         // Even when a flip wait begins on the tick another just ended on.
         let (tick, _) = next_tick(FLIP);

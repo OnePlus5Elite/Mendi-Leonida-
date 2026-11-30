@@ -649,28 +649,6 @@ const MS_CASES: &[(&str, u32, &str)] = &[
             }
         }"#,
     ),
-    // A loop about a billion iterations long (a count the host has no data
-    // for yet) leaves at `LOOP_LIMIT`, through the loop's own exit in a mesh
-    // shader. WARP only (`LEONIDA_WARP=1`), ours only. (From
-    // trustno1-coder/VIctory-NVIDIA 6bbb6bca, author `local`,
-    // GPL-3.0-or-later.)
-    (
-        "terminates on unknown counts",
-        1,
-        r#"MS_ATTR [numthreads(32, 1, 1)]
-        void ms(uint i : SV_GroupIndex, out vertices V verts[3], out indices uint3 tris[1]) {
-            SetMeshOutputCounts(3, 1);
-            uint n = asuint(k.w);
-            float s = 0;
-            for (uint v = i; v < n; v += 32) s = s * 0.5 + k.x * (v & 3);
-            if (i < 3) {
-                verts[i].pos = float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0.5, 1);
-                verts[i].col = float4(s, k.y, k.z, 1);
-                verts[i].uv = float2(i, s);
-            }
-            if (i == 0) tris[0] = uint3(0, 1, 2);
-        }"#,
-    ),
 ];
 
 fn tools() -> Option<(PathBuf, PathBuf)> {
@@ -740,12 +718,9 @@ fn translated_shaders_draw_as_pc_ones() {
         eprintln!("no console or PC compiler; skipped");
         return;
     };
-    let host = match Host::new(false) {
-        Ok(host) => host,
-        Err(e) => {
-            eprintln!("no SM 6.6 device ({e}); skipped");
-            return;
-        }
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 device; skipped");
+        return;
     };
     let dir = std::env::temp_dir().join(format!("leonida-diff-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -899,12 +874,9 @@ fn translated_mesh_shaders_draw_as_pc_ones() {
         eprintln!("no console or PC compiler; skipped");
         return;
     };
-    let host = match Host::new(false) {
-        Ok(host) => host,
-        Err(e) => {
-            eprintln!("no SM 6.6 device ({e}); skipped");
-            return;
-        }
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 device; skipped");
+        return;
     };
     let dir = std::env::temp_dir().join(format!("leonida-diff-ms-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -920,11 +892,9 @@ fn translated_mesh_shaders_draw_as_pc_ones() {
     };
     let mut failures = Vec::new();
     let only = std::env::var("LEONIDA_DIFF_ONLY").ok();
-    let warp = std::env::var("LEONIDA_WARP").is_ok_and(|v| v == "1");
     for &(name, groups, src) in MS_CASES
         .iter()
         .filter(|c| only.as_ref().is_none_or(|o| o == c.0))
-        .filter(|c| warp || !c.0.starts_with("terminates"))
     {
         let console_ms = compile(&console, &dir, src, "ms", "ms_6_5");
         let ms_c = match translate(&console_ms) {
@@ -947,25 +917,19 @@ fn translated_mesh_shaders_draw_as_pc_ones() {
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
         }
         let (root_t, pso_t) = host.mesh_pipeline(&ms_c, &ps_c).unwrap();
-        let ours = host.draw(
-            &root_t,
-            &pso_t,
-            &draw(
-                vec![
-                    (0, Root::Constants(user_data(&ms_c, &k))),
-                    (1, Root::Constants(user_data(&ps_c, &k))),
-                ],
-                groups,
-            ),
-        );
-        if name.starts_with("terminates") {
-            match ours {
-                Ok(_) => eprintln!("{name}: finished"),
-                Err(e) => failures.push(format!("{name}: {e}")),
-            }
-            continue;
-        }
-        let ours = ours.unwrap();
+        let ours = host
+            .draw(
+                &root_t,
+                &pso_t,
+                &draw(
+                    vec![
+                        (0, Root::Constants(user_data(&ms_c, &k))),
+                        (1, Root::Constants(user_data(&ps_c, &k))),
+                    ],
+                    groups,
+                ),
+            )
+            .unwrap();
         let (ms_p, ps_p) = (
             compile(&pc, &dir, src, "ms", "ms_6_5"),
             compile(&pc, &dir, src, "mps", "ps_6_5"),
@@ -1027,12 +991,9 @@ fn float_semantics_are_the_consoles() {
         eprintln!("no console compiler; skipped");
         return;
     };
-    let host = match Host::new(false) {
-        Ok(host) => host,
-        Err(e) => {
-            eprintln!("no SM 6.6 device ({e}); skipped");
-            return;
-        }
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 device; skipped");
+        return;
     };
     let dir = std::env::temp_dir().join(format!("leonida-float-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1119,12 +1080,9 @@ fn translated_compute_matches_pc() {
         eprintln!("no console or PC compiler; skipped");
         return;
     };
-    let host = match Host::new(false) {
-        Ok(host) => host,
-        Err(e) => {
-            eprintln!("no SM 6.6 device ({e}); skipped");
-            return;
-        }
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 device; skipped");
+        return;
     };
     let dir = std::env::temp_dir().join(format!("leonida-diff-cs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1194,7 +1152,7 @@ fn translated_compute_matches_pc() {
             typed_view(DXGI_FORMAT_R8_UNORM, 1),
             typed_view(DXGI_FORMAT_R16_FLOAT, 2),
             typed_view(DXGI_FORMAT_R8G8B8A8_SNORM, 4),
-            View::Cube(4, 1, &cube_texels),
+            View::Cube(4, &cube_texels),
         ])
         .collect();
     let root_cbv = floats(64, -0.125);
@@ -1258,64 +1216,16 @@ fn translated_compute_matches_pc() {
         let mut root_views: Vec<(u8, bool)> = cs_c.root_cbvs.iter().map(|&s| (s, false)).collect();
         root_views.extend(cs_c.root_srvs.iter().map(|&s| (s, true)));
         root_views.sort_unstable();
-        let view_strides: Vec<u32> = views
-            .iter()
-            .map(|v| match *v {
-                View::RawUav(_) => 1,
-                View::HalfUav(_) => 8,
-                View::Buffer { stride, .. } => match stride {
-                    Stride::Raw => 1,
-                    Stride::Typed => 16,
-                    Stride::Structured(s) => s,
-                    Stride::Format(f, bytes) => {
-                        let kind = match f.0 as u32 {
-                            3 | 7 | 12 | 17 | 25 | 30 | 36 | 42 | 50 | 57 | 62 => {
-                                super::VIEW_INTEGER
-                            }
-                            4 | 8 | 14 | 18 | 32 | 38 | 43 | 52 | 59 | 64 => {
-                                super::VIEW_INTEGER | super::VIEW_SIGNED
-                            }
-                            _ => 0,
-                        };
-                        bytes | kind
-                    }
-                },
-                _ => 0,
-            })
-            .collect();
         for (n, (slot, srv)) in root_views.into_iter().enumerate() {
-            let data = if srv
-                && (slot == super::SLOT_STRIDES || slot == super::SLOT_TABLE_STRIDES)
-            {
-                view_strides.clone()
+            assert_eq!(slot, 4 + u8::from(srv), "{name}: root view");
+            let data = if srv {
+                root_srv.clone()
             } else {
-                assert_eq!(slot, 4 + u8::from(srv), "{name}: root view");
-                if srv {
-                    root_srv.clone()
-                } else {
-                    root_cbv.clone()
-                }
+                root_cbv.clone()
             };
             roots.push((1 + n as u32, Root::View { srv, data }));
         }
-        // A buffer of halves the translated program moves as unsigned
-        // integers is shown to it as its unsigned twin, as the host does
-        // (`HostShader::half_views`); the PC program keeps the float view.
-        let twins: Vec<View> = views
-            .iter()
-            .map(|&v| match v {
-                View::HalfUav(n) if !cs_c.half_views.is_empty() => View::HalfUintUav(n),
-                v => v,
-            })
-            .collect();
-        let ours = host.dispatch(
-            &root_t,
-            &pso_t,
-            &Dispatch {
-                views: &twins,
-                ..dispatch(roots)
-            },
-        );
+        let ours = host.dispatch(&root_t, &pso_t, &dispatch(roots));
         if name.starts_with("terminates") {
             match ours {
                 Ok(_) => eprintln!("{name}: finished"),

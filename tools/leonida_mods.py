@@ -39,6 +39,7 @@ from types import SimpleNamespace
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
+from leonida_launcher import game_exe
 from report_paths import same_report_path
 
 EXPECTED_EXE = "game_scarlett_master.exe"
@@ -599,7 +600,7 @@ def runtime_command(args: argparse.Namespace, mods_dir: str) -> list[str]:
             raise ModsError(f"no --game given and {game_path} is unreadable: {exc}") from exc
         if not game:
             raise ModsError(f"{game_path} is empty; pass --game")
-    image = os.path.abspath(args.image) if args.image else os.path.join(game, EXPECTED_EXE)
+    image = os.path.abspath(args.image) if args.image else (game_exe(game) or os.path.join(game, EXPECTED_EXE))
     if not os.path.isfile(image):
         raise ModsError(f"{image} is not present; pass --image for a stand-in executable")
     mode = "--dry-run" if args.dry_run else "--init" if args.init else "--run"
@@ -1135,7 +1136,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="map the image without running game code")
     mode.add_argument("--init", action="store_true", help="run module initialisation but not the entry point")
     run.add_argument("--game", help="game package folder (default: game_path.txt)")
-    run.add_argument("--image", help=f"image to load (default: <game>/{EXPECTED_EXE})")
+    run.add_argument("--image", help="image to load (default: the game folder's launch executable)")
     run.add_argument("--archetype-lookup", metavar="RVA[,ARG]",
                      help="hook the measured archetype lookup for this executable")
     run.add_argument("--trace-d3d12", action="store_true", help="log D3D12 calls")

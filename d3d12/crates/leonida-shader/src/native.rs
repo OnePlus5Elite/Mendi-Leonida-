@@ -1,16 +1,14 @@
 //! Native GFX10 programs that the console compiler stores in a `DXIL` part.
 //!
 //! An `XDAT` index after the program header lists blobs stored around the
-//! bitcode; one or more of them hold native programs, zlib-packed or stored
-//! as is (a vertex shader can carry two: compiled for use with and without a
-//! geometry shader). Layout as observed in shipped titles (index offsets are
-//! relative to the part data):
+//! bitcode; one or more of them hold native programs, zlib-packed (a vertex
+//! shader can carry two: compiled for use with and without a geometry
+//! shader). Layout as observed in shipped titles (index offsets are relative
+//! to the part data):
 //!
 //! ```text
 //! +0x18 "XDAT"  u32 entry count, u32 (0x24 seen), then per entry:
 //!               u32 kind, u32 offset, u32 size
-//! kind 0x0c     the unpacked blob below, as is (no XBCH around it; as
-//!               fuzeofficial reports it, not seen in `shaders.rpf`)
 //! kind 0x0d     "XBCH" u32 version (3), u64 packed size, u64 unpacked size,
 //!               zlib stream
 //! unpacked      "FSSM" u32 version (0x101), u64 payload size, payload
@@ -75,19 +73,6 @@ use crate::dxbc::{u32_at, u64_at};
 
 const XDAT_OFFSET: usize = 0x18;
 const MAX_XDAT_ENTRIES: usize = 64;
-/// An `FSSM` blob stored as is, read as the one an `XBCH` record inflates
-/// to. Records of this kind used to be passed over, so a container whose
-/// programs are all in them had none ("a container without a vertex, pixel,
-/// compute or mesh program"). fuzeofficial: "Three embedded text programs
-/// use these uncompressed records." `docs/fssm_crosscheck.md` counts kinds
-/// 0x07, 0x0d and 0x12 alone in the 26,503 containers of `shaders.rpf`, and
-/// a container without this kind reads as before. `docs/embedded_shaders.md`
-/// has three SGD5-packed containers in the executable with no `XBCH` record;
-/// that they are fuzeofficial's three is a hypothesis. From Androtim/MiniVI
-/// 96e788c7 (Androtim), which has it from fuzeofficial's ef15cada
-/// (Marvisak/VIctory#3116; also trustno1-coder/VIctory-NVIDIA 87d73cb2),
-/// GPL-3.0-or-later.
-const KIND_NATIVE_UNPACKED: u32 = 0x0c;
 const KIND_NATIVE: u32 = 0x0d;
 const XBCH_VERSION: u32 = 3;
 const XBCH_HEADER: usize = 0x18;
@@ -135,18 +120,6 @@ const CS_THREADS: usize = 0x28;
 const RECORD_LDS: usize = 0x4c;
 const MS_CLIP_CNTL: usize = 0x194;
 const MS_INFO: usize = 0x448;
-const FSPX_VERSION: u32 = 1;
-const FSPX_HEADER: usize = 0x10;
-const FSPX_PACKET: u32 = 0;
-const FSPX_CODE: u32 = 6;
-const FSPX_METADATA: u32 = 7;
-const PACKET_THREADS: usize = 0x0c;
-const PACKET_FLAGS: usize = 0x12;
-const PACKET_WAVE32: u16 = 1 << 4;
-const PACKET_RSRC1: usize = 0x14;
-const PACKET_RSRC2: usize = 0x18;
-const FSPX_RECORDS: usize = 0x18;
-const FSPX_RECORD: usize = 32;
 /// Unpacked blobs are a few KiB; refuse to allocate for absurd sizes.
 const MAX_UNPACKED: u64 = 16 << 20;
 
@@ -436,15 +409,8 @@ pub struct UsedResource {
     pub slot: u8,
 }
 
-/// The native programs in a `DXIL` part's data, or in an `ACCC` part's
-/// ([`fspx_program`]); empty for the PC layout.
-///
-/// An `XDAT` index's programs come in its order, raw records' (kind 0x0c)
-/// and packed ones' (0x0d) alike.
+/// The native programs in a `DXIL` part's data; empty for the PC layout.
 pub fn native_programs(part: &[u8]) -> Result<Vec<NativeProgram>, ShaderError> {
-    if part.starts_with(b"FSPX") {
-        return Ok(vec![fspx_program(part)?]);
-    }
     if part.get(XDAT_OFFSET..XDAT_OFFSET + 4) != Some(b"XDAT") {
         return Ok(Vec::new());
     }
@@ -455,143 +421,15 @@ pub fn native_programs(part: &[u8]) -> Result<Vec<NativeProgram>, ShaderError> {
     let mut out = Vec::new();
     for i in 0..count {
         let at = XDAT_OFFSET + 12 + 12 * i;
-        let kind = u32_at(part, at)?;
-        if !matches!(kind, KIND_NATIVE_UNPACKED | KIND_NATIVE) {
+        if u32_at(part, at)? != KIND_NATIVE {
             continue;
         }
         let offset = u32_at(part, at + 4)?.into();
         let size = u32_at(part, at + 8)?.into();
         let blob = bytes(part, offset, size).ok_or(Malformed("XDAT entry out of bounds"))?;
-        if kind == KIND_NATIVE {
-            out.extend(programs(&unpack(blob)?)?);
-        } else {
-            out.extend(programs(blob)?);
-        }
+        out.extend(programs(&unpack(blob)?)?);
     }
     Ok(out)
-}
-
-/// The compute program of an `ACCC` part, which a container carries in place
-/// of `DXIL` when another compiler made the native code (the AMD
-/// FidelityFX upscaler's shaders). Layout as observed (offsets from "FSPX"):
-///
-/// ```text
-/// +0x00 "FSPX" u32 version (1), u32 entry count, u32 size; entries of 16 B
-///       from +0x10: u32 kind, u32 offset, u32 size, u32 0
-/// kind 0  pipeline registers, 0x1c B: +0x0c u16 x3 thread-group size,
-///         +0x12 u16 flags (bit 4 wave32), +0x14 COMPUTE_PGM_RSRC1,
-///         +0x18 COMPUTE_PGM_RSRC2
-/// kind 1  pipeline metadata (a hash); kind 6 the GFX10 code
-/// kind 7  program metadata: u32 0x403, u32 size - 0x14, u32 code dwords,
-///         u64 0, u8 0x40, u8 first user-data dword, u8 count of 0x41
-///         records, u8 0; then 32-byte records from +0x18, each a u32 tag:
-///   0x41  a resource the code reads: u8 resource type (as FSSM's used
-///         entries), u8 root type, u16 0, u32 table offset (dwords), u32
-///         register, u32 view dimension (1 buffer, 4 2D, 0 root view),
-///         u8 descriptor dwords, u8 user-data dword, u8 root slot, u8 0,
-///         u32 -1, u32 0
-///   0x42  a view declaration: u32 0, u8 1, u8 class (0 SRV, 1 UAV),
-///         u8 resource kind (DXIL's), u8 0, u32 register
-///   0x43  the shader hash (16 B); the last record
-/// ```
-pub fn fspx_program(part: &[u8]) -> Result<NativeProgram, ShaderError> {
-    if u32_at(part, 4)? != FSPX_VERSION {
-        return Err(Malformed("unknown FSPX version"));
-    }
-    let count = u32_at(part, 8)? as usize;
-    if count > MAX_XDAT_ENTRIES {
-        return Err(Malformed("implausible FSPX entry count"));
-    }
-    let entry = |kind: u32| -> Result<&[u8], ShaderError> {
-        for i in 0..count {
-            let at = FSPX_HEADER + 16 * i;
-            if u32_at(part, at)? == kind {
-                let (offset, size) = (u32_at(part, at + 4)?, u32_at(part, at + 8)?);
-                return bytes(part, offset.into(), size.into())
-                    .ok_or(Malformed("FSPX entry out of bounds"));
-            }
-        }
-        Err(Malformed("FSPX entry missing"))
-    };
-    let packet = entry(FSPX_PACKET)?;
-    let code = entry(FSPX_CODE)?;
-    let meta = entry(FSPX_METADATA)?;
-    if u32_at(meta, 8)? as usize * 4 != code.len() {
-        return Err(Malformed("FSPX code size disagrees"));
-    }
-    let wave64 = u16_at(packet, PACKET_FLAGS)? & PACKET_WAVE32 == 0;
-    // VGPRs in granules of 4 (wave64) or 8 (wave32).
-    let granules = (u32_at(packet, PACKET_RSRC1)? & 0x3F) + 1;
-    let vgprs = (granules * if wave64 { 4 } else { 8 }).min(256) as u16;
-    let threads = |i: usize| u16_at(packet, PACKET_THREADS + 2 * i).map(u32::from);
-    let mut layout: Vec<RootParam> = Vec::new();
-    let mut used = Vec::new();
-    for e in meta
-        .get(FSPX_RECORDS..)
-        .unwrap_or(&[])
-        .as_chunks::<FSPX_RECORD>()
-        .0
-    {
-        match e[0] {
-            0x41 => {}
-            0x42 => continue,
-            0x43 => break,
-            _ => return Err(Malformed("unknown FSPX metadata record")),
-        }
-        let root = RootType::from_raw(e[5].into());
-        let u = UsedResource {
-            kind: match e[4] {
-                0 => ResourceType::Srv,
-                1 => ResourceType::Sampler,
-                2 => ResourceType::Cbv,
-                3 => ResourceType::Uav,
-                n => ResourceType::Other(n),
-            },
-            root,
-            table_offset_dwords: le32(e, 8),
-            lower_bound: le32(e, 12),
-            stride: 0,
-            dwords: e[20],
-            user_data: e[21],
-            slot: e[22],
-        };
-        let sgprs = match root {
-            RootType::Table => 1,
-            RootType::Descriptor => 2,
-            // The code holds its words; no user data.
-            RootType::ImmediateSampler => 0,
-            _ => return Err(Malformed("an FSPX resource of an unknown root type")),
-        };
-        if sgprs > 0 && !layout.iter().any(|p| p.slot == u.slot) {
-            layout.push(RootParam {
-                root,
-                table_offset_dwords: 0,
-                sgprs,
-                base_register: u.lower_bound,
-                user_data: u.user_data,
-                slot: u.slot,
-            });
-        }
-        used.push(u);
-    }
-    Ok(NativeProgram {
-        stage: HwStage::Cs,
-        wave64,
-        vgprs,
-        layout,
-        used,
-        io: StageIo::Cs(ComputeIo {
-            rsrc2: u32_at(packet, PACKET_RSRC2)?,
-            threads: [threads(0)?, threads(1)?, threads(2)?],
-        }),
-        code: code.to_vec(),
-    })
-}
-
-fn u16_at(data: &[u8], at: usize) -> Result<u16, ShaderError> {
-    data.get(at..at + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or(Malformed("FSPX data out of bounds"))
 }
 
 fn unpack(blob: &[u8]) -> Result<Vec<u8>, ShaderError> {
@@ -822,21 +660,6 @@ fn ps_io(data: &[u8], code_len: usize) -> Result<StageIo, ShaderError> {
     })
 }
 
-fn vs_outputs(data: &[u8]) -> Result<Vec<VsOutput>, ShaderError> {
-    Ok(semantics(data, VS_OUTPUTS, 6, VS_OUTPUT_COUNT)?
-        .as_chunks::<6>()
-        .0
-        .iter()
-        .map(|e| VsOutput {
-            usage: Usage::from_raw(e[0]),
-            row: e[1],
-            param: e[2],
-            fp16: e[5] & 1 != 0,
-            pack2: e[5] & 2 != 0,
-        })
-        .collect())
-}
-
 fn vs_io(data: &[u8]) -> Result<StageIo, ShaderError> {
     let inputs = semantics(data, VS_INPUTS, 5, VS_INPUT_COUNT)?
         .as_chunks::<5>()
@@ -849,12 +672,25 @@ fn vs_io(data: &[u8]) -> Result<StageIo, ShaderError> {
             vgpr: e[3],
         })
         .collect();
-    let outputs = vs_outputs(data)?;
+    let outputs = semantics(data, VS_OUTPUTS, 6, VS_OUTPUT_COUNT)?
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|e| VsOutput {
+            usage: Usage::from_raw(e[0]),
+            row: e[1],
+            param: e[2],
+            fp16: e[5] & 1 != 0,
+            pack2: e[5] & 2 != 0,
+        })
+        .collect();
     Ok(StageIo::Vs { inputs, outputs })
 }
 
 fn ms_io(data: &[u8], lds_bytes: u32) -> Result<StageIo, ShaderError> {
-    let outputs = vs_outputs(data)?;
+    let StageIo::Vs { outputs, .. } = vs_io(data)? else {
+        unreachable!()
+    };
     let info = data
         .get(MS_INFO..MS_INFO + 8)
         .ok_or(Malformed("stage data out of bounds"))?;
@@ -1011,151 +847,6 @@ mod tests {
         );
     }
 
-    /// A raw record (kind 0x0c) is read as the `FSSM` blob it holds: every program in it, with
-    /// its stage data, as from a packed one. This test and the next three are fuzeofficial's
-    /// (ef15cada, through Androtim/MiniVI 96e788c7; GPL-3.0-or-later), on hand-built blobs.
-    #[test]
-    fn finds_unpacked_programs() {
-        let cs_code = [13, 14, 15, 16];
-        let mut blob = fssm(&[
-            (HwStage::Vs, &VS_CODE),
-            (HwStage::Ps, &PS_CODE),
-            (HwStage::Cs, &cs_code),
-        ]);
-        let cs = stage_data_at(&blob, HwStage::Cs);
-        for (i, value) in [0x9cu32, 8, 4, 1].into_iter().enumerate() {
-            let at = cs + CS_RSRC2 + 4 * i;
-            blob[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        }
-
-        let data = part(&[(KIND_NATIVE_UNPACKED, &blob)]);
-        assert_eq!(
-            native_programs(&data).unwrap(),
-            [
-                NativeProgram {
-                    stage: HwStage::Vs,
-                    wave64: true,
-                    vgprs: 28,
-                    layout: vec![],
-                    used: vec![],
-                    io: StageIo::Vs {
-                        inputs: vec![],
-                        outputs: vec![],
-                    },
-                    code: VS_CODE.to_vec(),
-                },
-                NativeProgram {
-                    stage: HwStage::Ps,
-                    wave64: false,
-                    vgprs: 28,
-                    layout: vec![],
-                    used: vec![],
-                    io: StageIo::Ps {
-                        inputs: vec![],
-                        input_addr: 0,
-                        db_shader_control: 0,
-                        patches: vec![],
-                    },
-                    code: PS_CODE.to_vec(),
-                },
-                NativeProgram {
-                    stage: HwStage::Cs,
-                    wave64: true,
-                    vgprs: 28,
-                    layout: vec![],
-                    used: vec![],
-                    io: StageIo::Cs(ComputeIo {
-                        rsrc2: 0x9c,
-                        threads: [8, 4, 1],
-                    }),
-                    code: cs_code.to_vec(),
-                },
-            ]
-        );
-    }
-
-    /// Raw and packed records of one index give their programs in its order, and a record of
-    /// another kind is passed over before its offset is read (here u32::MAX, past the part).
-    #[test]
-    fn reads_mixed_xdat_entries_in_order() {
-        let ps = fssm(&[(HwStage::Ps, &PS_CODE)]);
-        let cs_code = [13, 14, 15, 16];
-        let cs = xbch(&fssm(&[(HwStage::Cs, &cs_code)]));
-        let vs = fssm(&[(HwStage::Vs, &VS_CODE)]);
-        let mut data = part(&[
-            (KIND_NATIVE_UNPACKED, &ps),
-            (0xff, b"ignored"),
-            (KIND_NATIVE, &cs),
-            (KIND_NATIVE_UNPACKED, &vs),
-        ]);
-        let unknown_offset = XDAT_OFFSET + 12 + 12 + 4;
-        data[unknown_offset..unknown_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-
-        let found = native_programs(&data).unwrap();
-        let programs: Vec<_> = found.iter().map(|p| (p.stage, p.code.as_slice())).collect();
-        assert_eq!(
-            programs,
-            [
-                (HwStage::Ps, PS_CODE.as_slice()),
-                (HwStage::Cs, cs_code.as_slice()),
-                (HwStage::Vs, VS_CODE.as_slice()),
-            ]
-        );
-    }
-
-    /// A raw blob's header is checked as an inflated one's: one cut short, another magic,
-    /// another version or a payload size that disagrees is malformed.
-    #[test]
-    fn rejects_invalid_unpacked_headers() {
-        let good = fssm(&[(HwStage::Vs, &VS_CODE)]);
-        let parse = |blob: &[u8]| native_programs(&part(&[(KIND_NATIVE_UNPACKED, blob)]));
-        for len in 0..FSSM_HEADER {
-            assert!(
-                matches!(parse(&good[..len]), Err(Malformed(_))),
-                "header length {len}"
-            );
-        }
-
-        let mut bad = good.clone();
-        bad[..4].copy_from_slice(b"TEST");
-        assert!(matches!(parse(&bad), Err(Malformed(_))), "wrong magic");
-
-        bad = good.clone();
-        bad[4..8].copy_from_slice(&(FSSM_VERSION + 1).to_le_bytes());
-        assert!(matches!(parse(&bad), Err(Malformed(_))), "unknown version");
-
-        let payload_len = (good.len() - FSSM_HEADER) as u64;
-        bad = good;
-        for size in [payload_len - 1, payload_len + 1, u64::MAX] {
-            bad[8..FSSM_HEADER].copy_from_slice(&size.to_le_bytes());
-            assert!(
-                matches!(parse(&bad), Err(Malformed(_))),
-                "payload size {size}"
-            );
-        }
-    }
-
-    /// A raw record that reaches past the part, by its offset or its size, is refused, not
-    /// read short.
-    #[test]
-    fn rejects_out_of_bounds_unpacked_entries() {
-        let blob = fssm(&[(HwStage::Vs, &VS_CODE)]);
-        let good = part(&[(KIND_NATIVE_UNPACKED, &blob)]);
-        let entry = XDAT_OFFSET + 12;
-        for (field, value) in [
-            (entry + 4, good.len() as u32 + 1),
-            (entry + 8, blob.len() as u32 + 1),
-            (entry + 8, u32::MAX),
-        ] {
-            let mut data = good.clone();
-            data[field..field + 4].copy_from_slice(&value.to_le_bytes());
-            assert!(matches!(
-                native_programs(&data),
-                Err(Malformed("XDAT entry out of bounds"))
-            ));
-        }
-    }
-
     #[test]
     fn reads_root_tables() {
         let mut blob = fssm(&[(HwStage::Ps, &PS_CODE)]);
@@ -1297,16 +988,6 @@ mod tests {
                 lds_bytes: 16,
             })
         );
-    }
-
-    #[test]
-    fn mesh_stage_io_ignores_unused_vs_input_count() {
-        let mut blob = fssm(&[(HwStage::Ms, &VS_CODE)]);
-        let e = stage_data_at(&blob, HwStage::Ms);
-        // Mesh stage data has no vertex inputs; E+0xc4 is unused by MS.
-        blob[e + VS_INPUT_COUNT..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
-        let p = &native_programs(&part(&[(KIND_NATIVE, &xbch(&blob))])).unwrap()[0];
-        assert!(matches!(p.io, StageIo::Ms(_)));
     }
 
     #[test]

@@ -11,19 +11,15 @@
 #[cfg(windows)]
 pub mod apu;
 pub mod audio;
-// Leonida: the title's clock at the trainer menu's rate.
-#[cfg(windows)]
-pub mod clock;
 pub mod d3d12x;
+pub mod ffx;
 pub mod display;
 pub mod dsp;
 #[cfg(windows)]
 pub mod dstorage;
 #[cfg(windows)]
-pub mod ffx;
 pub mod files;
 pub mod gameinput;
-pub mod glyphs;
 pub mod kernel;
 #[cfg(windows)]
 pub mod lifecycle;
@@ -31,7 +27,6 @@ pub mod lifecycle;
 pub mod media;
 #[cfg(windows)]
 pub mod net;
-pub mod rpcrt4;
 pub mod speech;
 pub mod storage;
 pub mod xasync;
@@ -63,8 +58,6 @@ pub(crate) fn all() -> Vec<HleModule> {
     #[cfg(windows)]
     all.push(apu::module());
     #[cfg(windows)]
-    all.push(clock::module());
-    #[cfg(windows)]
     all.push(media::module());
     #[cfg(windows)]
     all.push(dstorage::module());
@@ -74,9 +67,12 @@ pub(crate) fn all() -> Vec<HleModule> {
     all.push(lifecycle::module());
     #[cfg(windows)]
     all.push(net::module());
-    all.push(rpcrt4::module());
     #[cfg(windows)]
     all.push(xmem::module());
+    #[cfg(windows)]
+    if leonida_gpu::title_pages_told() {
+        all.push(xmem::host_memory_module());
+    }
     #[cfg(windows)]
     all.push(xsystem::module());
     all

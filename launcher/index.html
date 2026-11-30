@@ -536,7 +536,7 @@ const DEFAULTS = { game_dir: "", data_dir: "", saves_dir: "", mods_dir: "", back
 const GROUPS = [
   { title: "Folders", fields: [
     { key: "game_dir", kind: "path", label: "Game folder", check: "game",
-      help: "Your own copy: the folder with game_scarlett_master.exe in it. The launcher only reads it." },
+      help: "Your own copy: its launch executable is found automatically. The launcher only reads it." },
     { key: "data_dir", kind: "path", label: "Data folder", placeholder: "%LOCALAPPDATA%\\Leonida\\d3d12",
       help: "Shader caches are kept here. Empty uses the folder shown." },
     { key: "saves_dir", kind: "path", label: "Progress folder", placeholder: "The Data folder",
@@ -632,8 +632,8 @@ function notes(s, checks) {
   else if (s.frame_gen && !s.dlss_mode && consoleOf(s) === "x") n.push("Frame generation turns DLSS Quality on.");
   if (s.frame_gen && s.ray_tracing) n.push("Frame generation is left off with ray tracing: the two do not work together yet.");
   if (s.resolution && s.dlss && s.dlss_mode) n.push("Render height is not used with a DLSS mode.");
-  const dlss = checks.find(c => c.id === "dlss");
-  if (dlss && dlss.state !== "ok" && s.dlss && (s.dlss_mode || s.frame_gen || consoleOf(s) === "s")) n.push("NVIDIA's DLSS files are missing: Tools fetches them.");
+  const profile = checks.find(c => c.id === "profile");
+  if (profile && profile.state !== "ok") n.push("The 8 GB start script is missing; restore d3d12/scripts/play-nvidia-8gb.ps1.");
   return n;
 }
 
@@ -643,11 +643,11 @@ const SAMPLE = {
   sample: true, can_run: false, platform: "windows", version: "ee215edf9", package: "1.0.2.1",
   settings: Object.assign({}, DEFAULTS, { game_dir: "D:\\Games\\your-copy" }),
   checks: [
-    { id: "game", state: "ok", title: "Game folder", detail: "game_scarlett_master.exe found" },
+    { id: "game", state: "ok", title: "Game folder", detail: "Launch executable found" },
     { id: "data", state: "ok", title: "Data folder", detail: "%LOCALAPPDATA%\\Leonida\\d3d12" },
     { id: "saves", state: "ok", title: "Progress folder", detail: "%LOCALAPPDATA%\\Leonida\\d3d12" },
     { id: "runtime", state: "ok", title: "Runtime", detail: "leonida.exe is built" },
-    { id: "dlss", state: "todo", title: "NVIDIA's DLSS files", detail: "Not fetched: about 70 MB from NVIDIA's GitHub", go: "#tools", action: "Fetch" },
+    { id: "profile", state: "ok", title: "8 GB profile", detail: "NVIDIA Wave32 settings are in the start script" },
   ],
   mods: [
     { folder: "first_person", name: "First-person view on foot", enabled: true, swaps: 0 },
@@ -863,8 +863,7 @@ function renderCaptures() {
 let asking = "";   // the tool waiting for a second click
 const TOOLS = [
   { id: "dry_run", name: "Check this start", text: "Runs the start script with -DryRun: it prints the settings this start would run with and stops. Nothing is built or started.", button: "Check" },
-  { id: "get_dlss", name: "Fetch NVIDIA's DLSS files", text: "DLSS and frame generation need a few of NVIDIA's own files that no repository may carry. This fetches about 70 MB from NVIDIA's GitHub, once.", button: "Fetch", confirm: "This downloads about 70 MB from NVIDIA's GitHub." },
-  { id: "build", name: "Rebuild the runtime", text: "Builds d3d12 again (d3d12\\scripts\\build-nvidia.ps1). Minutes; needed after NVIDIA's files arrive or the code changes.", button: "Rebuild" },
+  { id: "build", name: "Rebuild the runtime", text: "Builds d3d12 again (d3d12\\scripts\\build-nvidia.ps1). Minutes; needed after the code changes.", button: "Rebuild" },
   { id: "open_logs", name: "Logs", text: "The launcher saves its own log here at every start. The runtime's log files are here too, when Write a log file is on: %LOCALAPPDATA%\\Leonida\\logs.", button: "Open the folder", open: "logs" },
 ];
 function runTool(id) { act("tool", { name: id }).then(() => showLog(true)); }

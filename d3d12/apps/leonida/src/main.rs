@@ -3,27 +3,11 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
-mod agility;
 mod census;
 mod inspect;
-mod leonida;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod native_scan;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod replay;
-#[cfg(windows)]
-mod game_actions;
-#[cfg(windows)]
-mod player;
-#[cfg(windows)]
-mod player_context;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod player_find;
 mod run;
 mod shader;
 mod translate;
-#[cfg(windows)]
-mod warm;
 
 use std::path::PathBuf;
 
@@ -108,37 +92,6 @@ enum Command {
         #[arg(long)]
         warm: Option<PathBuf>,
     },
-    /// Translate every shader found (as `translate` finds them) into the
-    /// shader cache, so that no run has to: a few minutes, once per change
-    /// of the translator.
-    Shaders {
-        paths: Vec<PathBuf>,
-        /// Worker threads (default: every logical core).
-        #[arg(long)]
-        jobs: Option<usize>,
-    },
-    /// Make the host pipelines of every pipeline the title ever created
-    /// (runs with `LEONIDA_PIPELINE_BOOK=1` write them down), so that the
-    /// driver's cache on disk has them before a run needs one: once per change
-    /// of the translator or the driver. Goes on where it was stopped.
-    #[cfg(windows)]
-    Warm {
-        /// Processes at once (default: two thirds of the logical cores).
-        #[arg(long)]
-        jobs: Option<usize>,
-        /// At most this many pipelines.
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Those made before too.
-        #[arg(long)]
-        again: bool,
-        /// Only the pipelines earlier runs drew with.
-        #[arg(long)]
-        used: bool,
-        /// (What the processes it starts are given.)
-        #[arg(long, hide = true)]
-        these: Option<String>,
-    },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -159,10 +112,6 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
-    /// Run a captured frame's GPU work again (diagnostics builds; see
-    /// docs/replay.md).
-    #[cfg(all(windows, feature = "diagnostics"))]
-    Replay(replay::Replay),
     /// Show the resolved configuration and check it.
     Config,
 }
@@ -180,12 +129,6 @@ enum Console {
 }
 
 fn main() -> Result<()> {
-    // Which Direct3D 12 runtime Windows loads (the Agility SDK beside the exe, or its own),
-    // before anything uses Direct3D 12: it reads the version then.
-    #[cfg(windows)]
-    agility::match_d3d12_core();
-    // Leonida's settings names (LEONIDA_X for LEONIDA_X), before any thread starts.
-    leonida::apply_settings_names();
     leonida_core::logging::init("info");
     // The audio recorder `run` starts for `LEONIDA_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -231,22 +174,14 @@ fn main() -> Result<()> {
             }
             translate::run(paths, validate, pipelines, list, jobs)
         }
-        Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
-        #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
         Command::Run {
             exe,
             unimplemented,
             strict,
             execute,
             console,
-            title_args,
-        } => {
-            leonida_hle::runtime::set_title_args(title_args);
-            run::run(&exe, unimplemented, strict, execute, console)
-        }
-        #[cfg(all(windows, feature = "diagnostics"))]
-        Command::Replay(options) => replay::run(options),
+            title_args: _,
+        } => run::run(&exe, unimplemented, strict, execute, console),
         Command::Config => show_config(),
     }
 }

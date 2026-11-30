@@ -37,7 +37,7 @@
 # -Log           the runtime's log goes to a file under %LOCALAPPDATA%\Leonida\logs
 # -DryRun        prints the settings this start would run with and stops: nothing is built or started
 #
-# Builds d3d12/ when it is missing (d3d12\scripts\build-nvidia.ps1: the diag profile, with DLSS when NVIDIA's files
+# Builds d3d12/ when it is missing (d3d12\scripts\build-nvidia.ps1: the release profile with the 8 GB settings)
 # are there), keeps the caches under -Data and saves under -Saves (the Data folder when -Saves is empty), and hands
 # everything else to d3d12\scripts\play-nvidia.ps1:
 # -SeriesX, -Quality, -Adapter and -More pass through. Nothing goes online.
@@ -70,26 +70,51 @@ param(
     [switch]$DryRun
 )
 
+function Find-GameExe {
+    param([Parameter(Mandatory)][string]$Folder)
+    if (Test-Path -LiteralPath $Folder -PathType Leaf) {
+        if ($Folder -match '\.exe$') { return (Resolve-Path -LiteralPath $Folder).Path }
+        return ""
+    }
+    if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return "" }
+    $root = (Resolve-Path -LiteralPath $Folder).Path
+    $first = Join-Path $root "game_scarlett_master.exe"
+    if (Test-Path -LiteralPath $first -PathType Leaf) { return $first }
+    $skip = @('unins000.exe', 'setup.exe', 'dxsetup.exe', 'steam.exe', 'vcredist*.exe', 'dotnet*.exe',
+              'crashreport*.exe', 'crashhandler*.exe', 'launcher*.exe', 'uninstall*.exe',
+              'epic*.exe', 'galaxy*.exe', 'unitycrashhandler*.exe')
+    $files = @(Get-ChildItem -LiteralPath $root -Filter *.exe -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $name = $_.Name; -not ($skip | Where-Object { $name -like $_ }) })
+    $manifests = @($files | Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'MicrosoftGame.config') -PathType Leaf })
+    if ($manifests.Count) { $files = $manifests }
+    $named = @($files | Where-Object { $_.Name -match 'scarlett|gta|game' })
+    if ($named.Count) { $files = $named }
+    $best = @($files | Sort-Object Length -Descending | Select-Object -First 1)[0]
+    if ($best) { return $best.FullName }
+    return ""
+}
+
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $runtime = Join-Path $repo "d3d12"
-$exe = Join-Path $runtime "target\diag\leonida.exe"
-$title = Join-Path $Game "game_scarlett_master.exe"
-if (-not (Test-Path $title)) { throw "missing: $title" }
+$exe = Join-Path $runtime "target\release\leonida.exe"
+$title = Find-GameExe -Folder $Game
+if (-not $title) { throw "No launch executable found under: $Game" }
+Write-Host "game           $title"
 if (-not $DryRun -and ($Rebuild -or -not (Test-Path $exe))) {
-    & (Join-Path $runtime "scripts\build-nvidia.ps1")
+    & (Join-Path $runtime "scripts\build-nvidia.ps1") -Build release
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
 }
 # A shader cache of its own: one filled before the renderer changed (cache\) does not fit its pipelines.
 if (-not $Saves) { $Saves = $Data }
 New-Item -ItemType Directory -Force (Join-Path $Data "cache-2"), (Join-Path $Saves "data") | Out-Null
-$env:LEONIDA_GAME_DIR = (Resolve-Path $Game).Path
+$env:LEONIDA_GAME_DIR = (Split-Path -Parent $title)
 $env:LEONIDA_CACHE_DIR = Join-Path $Data "cache-2"
 $env:LEONIDA_DATA_DIR = Join-Path $Saves "data"
 
 # Leonida: Smooth Motion only with -SmoothMotion (it was the default for one start, which the title did not
 # survive; -NoSmoothMotion is kept and means the same as leaving -SmoothMotion out).
-$launch = @{ Exe = $title; Build = 'diag'; NoSmoothMotion = (-not $SmoothMotion); More = $More }
+$launch = @{ Exe = $title; Build = 'release'; NoSmoothMotion = (-not $SmoothMotion); More = $More }
 # Leonida: the Series X profile is the default (the user's call: 1080p-1440p as on the bigger consoles).
 if (-not $SeriesS) {
     $launch.SeriesX = $true
@@ -107,4 +132,25 @@ foreach ($switch in 'Quality', 'NoDlss', 'NoFrameGen', 'MotionBlur', 'RayTracing
 if ($Resolution) { $launch.Resolution = $Resolution }
 if ($Lowest) { $launch.Lowest = $Lowest }
 if ($Adapter) { $launch.Adapter = $Adapter }
-& (Join-Path $runtime "scripts\play-nvidia.ps1") @launch
+$logDir = Join-Path $env:LOCALAPPDATA "Leonida\logs"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+$log = Join-Path $logDir "launch-d3d12.log"
+$oldPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    & (Join-Path $runtime "scripts\play-nvidia.ps1") @launch 2>&1 | Tee-Object -FilePath $log
+    $code = $LASTEXITCODE
+} catch {
+    $message = $_ | Out-String
+    $message | Tee-Object -FilePath $log -Append
+    Write-Host $message
+    Read-Host "Press Enter to close"
+    throw
+} finally {
+    $ErrorActionPreference = $oldPreference
+}
+if ($code -ne 0) {
+    Write-Host "Launch failed; the log is at $log"
+    Read-Host "Press Enter to close"
+    exit $code
+}

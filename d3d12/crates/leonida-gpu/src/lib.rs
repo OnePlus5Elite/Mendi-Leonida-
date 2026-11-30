@@ -15,94 +15,65 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
-// With `mimalloc` the process allocates through mimalloc. On Windows with
-// diagnostics, copystat's counting allocator wraps the same backend instead.
-#[cfg(all(feature = "mimalloc", not(all(windows, feature = "diagnostics"))))]
-#[global_allocator]
-static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 #[cfg(windows)]
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod census;
 #[cfg(windows)]
-mod compose;
+mod cardmeter;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod renderdoc;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod shot;
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod faultbook;
-#[cfg(windows)]
-mod cores;
 pub mod descriptor;
 pub mod device;
 #[cfg(windows)]
-mod draw;
-#[cfg(any(windows, test))]
-mod drops;
+mod drvwatch;
 #[cfg(windows)]
-mod rootcache;
+mod fpsbox;
+#[cfg(windows)]
+mod spread;
+#[cfg(windows)]
+mod draw;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod book;
+#[cfg(windows)]
+pub mod framelog;
+#[cfg(windows)]
+mod heap_worker;
 #[cfg(windows)]
 mod host;
-
-/// LOCAL (11/26): the F1 settings menu is shown (host/menu.rs): the title gets no keyboard.
-pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Leonida: the game window holds the mouse for mouse look (leonida-hle `gameinput`): its window procedures hide the
-/// cursor over the client area while this is set.
-pub static MOUSE_CAPTURED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub mod aspect;
 #[cfg(windows)]
-pub mod streamline;
+mod over;
 #[cfg(windows)]
-mod fg;
-#[cfg_attr(not(windows), allow(dead_code))]
-mod smooth;
+mod overlay;
+#[cfg(windows)]
+mod pixels;
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]
 mod inplace;
-#[cfg(windows)]
-mod port_journal;
-#[cfg(windows)]
-mod port;
-#[cfg(windows)]
-mod port_cbv;
-#[cfg(windows)]
-pub mod port_descriptors;
-#[cfg(windows)]
-mod land;
 pub mod list;
 pub mod object;
 pub mod pipeline;
 #[cfg(windows)]
-mod picked;
-#[cfg(windows)]
-mod pool;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod popwatch;
+mod plaincopy;
 #[cfg(windows)]
 mod primitive;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod profile;
 pub mod query;
 pub mod queue;
-#[cfg(all(windows, feature = "diagnostics"))]
-pub mod replay;
 #[cfg(windows)]
-mod residency;
+mod queue2;
 pub mod resource;
 pub mod root;
 #[cfg(windows)]
-mod stretch;
-#[cfg(all(windows, feature = "dlss"))]
-mod dlss;
-#[cfg(windows)]
-mod safecopy;
+mod census;
 #[cfg(windows)]
 mod sampler;
 #[cfg(windows)]
@@ -114,18 +85,8 @@ mod shadow;
 #[cfg(windows)]
 mod tiles;
 pub mod signature;
-mod switch;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod ab;
-#[cfg(windows)]
-mod tdr;
 #[cfg(windows)]
 mod texture;
-pub mod timeline;
-#[cfg(windows)]
-pub mod titlewrite;
-#[cfg(windows)]
-mod upload;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]
@@ -133,26 +94,12 @@ mod texback;
 
 #[cfg(windows)]
 pub use host::on_failure;
-
-/// Whether `switch` is on now, if it is one of those `LEONIDA_AB` turns on and
-/// off while the title runs (`ab`).
-#[cfg(all(windows, feature = "diagnostics"))]
-pub fn switched(switch: &str) -> Option<bool> {
-    ab::pick(switch)
-}
-
-/// What the frame is at (`copystat::phase`), for the sampling profiler.
-#[cfg(all(windows, feature = "diagnostics"))]
-pub fn frame_phase() -> u32 {
-    copystat::phase()
-}
 #[cfg(windows)]
-pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
+pub use census::title_memory_reserved;
 #[cfg(windows)]
-pub use shadow::{title_memory_gpu_read_only, title_memory_write_combined};
+pub use inplace::{title_memory_freeing, title_memory_section, title_memory_view};
 #[cfg(windows)]
 pub use watch::{
-    kernel_writing, remap_boost, title_memory_allocated, title_memory_freed, title_memory_reading, title_memory_remapped,
-    title_memory_remapping, title_memory_remapping_of, title_memory_splitting, title_memory_unmapping, title_memory_written,
-    writing as kernel_will_write,
+    title_memory_reading, title_memory_remapped, title_memory_remapping, title_memory_written,
+    title_pages_changed, title_pages_told, writing as kernel_will_write,
 };
