@@ -16,7 +16,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "victory",
+    name = "soldsawn",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -143,7 +143,7 @@ fn launch_from_exe_folder() -> Result<()> {
         })
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "Put this .exe in the game folder next to game_scarlett_master.exe, then double-click it."
+                "Put soldsawn-v0.1.exe in the game folder next to game_scarlett_master.exe, then double-click it."
             )
         })?;
     for (key, value) in [
