@@ -3,13 +3,14 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
+mod agility;
 mod census;
 mod inspect;
 mod run;
 mod shader;
 mod translate;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -129,6 +130,9 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // Direct3D 12 reads the Agility SDK exports when d3d12.dll is first loaded.
+    #[cfg(windows)]
+    agility::match_d3d12_core();
     leonida_core::logging::init("info");
     // The audio recorder `run` starts for `LEONIDA_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -205,16 +209,30 @@ fn show_config() -> Result<()> {
     for t in &cfg.test_titles {
         println!("test_title  : {}", status(&Some(t.clone())));
     }
-    for p in cfg
-        .game_dir
-        .iter()
-        .chain(&cfg.test_titles)
-        .chain([&cfg.cache_dir, &cfg.data_dir])
-    {
-        if let Err(e) = leonida_core::ensure_outside_repo(p) {
-            println!("POLICY VIOLATION: {e}");
+    report_policy_violations(
+        cfg.game_dir
+            .iter()
+            .chain(&cfg.test_titles)
+            .chain([&cfg.cache_dir, &cfg.data_dir]),
+        |line| println!("{line}"),
+    )
+}
+
+fn report_policy_violations<P: AsRef<Path>>(
+    paths: impl IntoIterator<Item = P>,
+    mut report: impl FnMut(&str),
+) -> Result<()> {
+    let mut violations = 0;
+    for path in paths {
+        if let Err(e) = leonida_core::ensure_outside_repo(path.as_ref()) {
+            report(&format!("POLICY VIOLATION: {e}"));
+            violations += 1;
         }
     }
+    anyhow::ensure!(
+        violations == 0,
+        "configuration has {violations} policy violation(s)"
+    );
     Ok(())
 }
 
@@ -230,4 +248,28 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
         "no paths given and none configured (see leonida.example.toml)"
     );
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_reports_policy_violations() {
+        let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let mut lines = Vec::new();
+        let error =
+            report_policy_violations([inside], |line| lines.push(line.to_owned())).unwrap_err();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("POLICY VIOLATION:"));
+        assert!(error.to_string().contains("1 policy violation"));
+    }
+
+    #[test]
+    fn config_accepts_outside_paths() {
+        let outside = std::env::temp_dir().join("leonida-config-policy-outside");
+        let mut lines = Vec::new();
+        report_policy_violations([outside], |line| lines.push(line.to_owned())).unwrap();
+        assert!(lines.is_empty());
+    }
 }

@@ -11,6 +11,8 @@ class ReleaseExe(unittest.TestCase):
         with open(WORKFLOW, encoding="utf-8") as f:
             text = f.read()
         self.assertIn("  push:\n    tags:", text)
+        self.assertIn("Git ref to build from (defaults to the tag)", text)
+        self.assertIn("ref: ${{ inputs.ref || inputs.tag || github.ref_name }}", text)
         self.assertIn("runs-on: windows-latest", text)
         self.assertIn(
             "cargo build --release --locked --manifest-path d3d12/Cargo.toml "

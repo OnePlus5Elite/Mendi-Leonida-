@@ -471,6 +471,13 @@ Requirements: Windows 10/11 x64, a CPU with AVX2, a Direct3D 12 GPU with
 shader model 6.6 (and mesh shaders for the world), Rust (pinned in
 `rust-toolchain.toml`).
 
+On Windows 10, run `Get-D3D12.cmd` once. It fetches Microsoft's D3D12 Agility
+SDK 1.620.2 from nuget.org into `target\release\D3D12\`, checks its hashes and
+Microsoft's signature, and saves Microsoft's licence beside it. `leonida.exe`
+exports `D3D12SDKVersion` and `D3D12SDKPath`, so Windows picks that runtime up
+instead of Windows 10's SM6.5 one; Windows 11 uses its own. A ready-made folder
+with both release variants and the SDK is in [`easy-launch/`](../easy-launch/README.md).
+
 The title also needs several GiB of available Windows commit at startup.
 Check **Committed** under **Task Manager → Performance → Memory**. If
 `crashes.log` reports Windows error 1455, close other applications or increase
@@ -493,6 +500,8 @@ target\release\leonida.exe run <game dir>\<the title's exe> --execute
 The window caption shows the framerate. Saves, settings and `crashes.log`
 are kept under the data folder (default `%LOCALAPPDATA%\leonida\data`), derived
 data under the cache folder.
+
+### Keyboard and mouse
 
 Input: XInput pads. With none connected the keyboard is a pad while the
 title's window has focus:

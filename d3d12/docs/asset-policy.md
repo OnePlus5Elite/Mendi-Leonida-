@@ -38,7 +38,9 @@ accepted.
 
 Outside the repository, configured in `leonida.toml`: `game_dir` (the
 user's dump), `test_titles`, and `cache_dir` for everything derived
-(default `%LOCALAPPDATA%\leonida\cache`).
+(default `%LOCALAPPDATA%\leonida\cache`). Persistent writes go to `data_dir`,
+which must not be the cache or inside it: the cache may be deleted at any
+time.
 
 ## Enforcement
 
@@ -49,7 +51,9 @@ user's dump), `test_titles`, and `cache_dir` for everything derived
    signatures, and hold no long hex/base64 runs. Exceptions need an entry
    with a reason in `xtask/src/policy.rs`.
 3. At runtime, everything that writes derived data calls
-   `leonida_core::ensure_outside_repo`.
+   `leonida_core::ensure_outside_repo`; `leonida config` fails if any
+   configured path is inside a source tree, and shader dumps under
+   `LEONIDA_SHADER_SAVE` are refused there too.
 4. Tests that need real files take their paths from environment variables
    and skip when unset. They assert on properties, never on snapshots.
 

@@ -10,12 +10,16 @@ on:
         description: "Existing release tag to attach the Windows executable to"
         required: true
         type: string
+      ref:
+        description: "Git ref to build from (defaults to the tag)"
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-exe-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}
+  group: release-exe-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}-${{ inputs.ref || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -25,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ inputs.ref || inputs.tag || github.ref_name }}
           persist-credentials: false
 
       - name: Build the Windows release executable

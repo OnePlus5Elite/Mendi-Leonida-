@@ -16,6 +16,7 @@
   <a href="docs/i18n/README.md">Other languages</a> |
   <a href="#where-it-stands">Status</a> |
   <a href="#playing-it">Playing it</a> |
+  <a href="#release-variants">Variants</a> |
   <a href="#known-problems">Known problems</a> |
   <a href="#the-rest-of-the-repository">The rest of the repository</a> |
   <a href="#want-to-help">Want to help?</a> |
@@ -70,6 +71,30 @@ On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of tha
 
 ## Playing it
 
+<a id="release-variants"></a>
+
+### Release variants
+
+The `v0.3.2` release ships two variants. Both need **your own copy** of the game; neither contains game files. Use one
+at a time and keep their caches separate.
+
+| Variant | Where to get it | GPU | How to start |
+|---|---|---|---|
+| Main | `leonida-x86_64.exe` from the release, or a build of this repository | NVIDIA GeForce 8 GB (Wave32) is the tuned target | Run the downloaded `.exe`, or clone the repository and use `Launcher.bat` / `scripts\play-d3d12.ps1 -Game "D:\path\to\your\package"`. The first start builds/translates shaders into `%LOCALAPPDATA%\Leonida\d3d12`. |
+| XEN Wave 15 | `Mendi-Leonida-v0.3.2-XEN-AMD.zip` from the release | AMD RDNA2/RDNA3/RDNA4, 8–16 GB VRAM | Verify `SHA256SUMS.txt`, unpack the **whole** archive to an SSD, then run `RAZDA4A XEN.bat` (no extra install) or `RAZDA4A XEN Launcher.exe` (.NET 8 Desktop Runtime). Pick your game `.exe`, press **Warm Shaders** once, choose the Main or Safe preset and press **Launch**. |
+| Easy launch pack | `Mendi-Leonida-v0.3.2-Easy-Launch.zip` from the release | both variants, already unpacked | Verify the `.sha256`, unzip anywhere, run `Setup-SDKs.bat` once, then `1-Run MAIN.bat` (NVIDIA) or `2-Run XEN AMD.bat` (AMD). The scripts remember your game folder. |
+
+The easy pack already contains the main `.exe`, the XEN folder and Microsoft's D3D12 Agility SDK 1.620.2.
+The source folder [`easy-launch/`](easy-launch/README.md) has the same scripts for a repository checkout.
+The prebuilt main `.exe` in `v0.3.2` was built before the Agility SDK exports were added to the source, so on
+Windows 10 it can still use the older SM6.5 runtime; use the XEN variant or **Force SM6.6 report** there, or build
+the current source to get a main `.exe` that uses the included SDK automatically.
+
+For XEN, keep `D3D12\`, `fidelityfx\` and `presets\` next to `RAZDA4A_XEN.exe`: do not start the game's `.exe` directly.
+In-game, **F2** toggles mouse-look and **F3** toggles the FPS overlay. The archive's `README.ru.md` and `docs/ru/`
+have the full preset and troubleshooting notes. The XEN package is a prebuilt third-party variant; check its hashes
+before running it.
+
 ### What you need
 
 - **Your own copy** of the Xbox Series package, version 1.0.2.1, with its files readable on disk (the folder that
@@ -84,14 +109,12 @@ On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of tha
 ### Starting it
 
 1. Download this repository: `git clone https://github.com/ProjectLeonida/mandy` (or the ZIP).
-2. **NVIDIA cards:** double-click `d3d12\Get-NVIDIA-DLSS.cmd` once. It fetches the few NVIDIA files DLSS and frame
-   generation need (about 70 MB, from NVIDIA's own GitHub) into `d3d12\nvidia-sdk\`. Without them the game runs
-   all the same, without DLSS and frame generation.
-3. **Windows 10 only:** double-click `d3d12\Get-D3D12.cmd` once. Windows 10's own Direct3D 12 stops at shader model
-   6.5; this fetches Microsoft's newer runtime (the D3D12 Agility SDK) for the game to use. Alternatively press
-   **Force SM6.6 report** in the launcher: the start script sets `LEONIDA_FORCE_SM66=1` and skips the Windows 10 stop.
-   It only spoofs the capability report; the runtime can still refuse 6.6 pipelines, so `Get-D3D12.cmd` is the real fix.
-4. Double-click **`Launcher.bat`** and press PLAY (settings, mods, saves and tools are on its other pages:
+2. **Windows 10 only:** double-click `d3d12\Get-D3D12.cmd` once. Windows 10's own Direct3D 12 stops at shader model
+   6.5; this fetches Microsoft's newer runtime (D3D12 Agility SDK 1.620.2, about 33 MB from nuget.org) into
+   `d3d12\target\release\D3D12\`. It checks the package and DLL hashes and Microsoft's signature; Windows 11 needs
+   nothing. Alternatively press **Force SM6.6 report** in the launcher: the start script sets
+   `LEONIDA_FORCE_SM66=1` and skips the Windows 10 stop, but only spoofs the capability report.
+3. Double-click **`Launcher.bat`** and press PLAY (settings, mods, saves and tools are on its other pages:
    [docs/launcher.md](docs/launcher.md)). Or from PowerShell:
 
    ```powershell
