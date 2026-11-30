@@ -83,7 +83,7 @@ On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of tha
 
 ### Starting it
 
-1. Download this repository: `git clone https://github.com/ProjectLeonida/mandy` (or the ZIP).
+1. Download this repository: `git clone https://github.com/OnePlus5Elite/Mendi-Leonida-` (or the ZIP).
 2. **NVIDIA cards:** double-click `d3d12\Get-NVIDIA-DLSS.cmd` once. It fetches the few NVIDIA files DLSS and frame
    generation need (about 70 MB, from NVIDIA's own GitHub) into `d3d12\nvidia-sdk\`. Without them the game runs
    all the same, without DLSS and frame generation.
@@ -101,6 +101,27 @@ On 2026-11-27 the same spot measured 12 to 13 frames a second, and `main` of tha
 The first start builds the runtime (a few minutes) and translates every shader of the game into a cache before the
 game starts (longer the first time, seconds after). The caches and your saves are kept under
 `%LOCALAPPDATA%\Leonida\d3d12` (`-Data` picks another folder).
+
+### Using the prebuilt v0.3.2 release (no Rust build)
+
+1. Download `leonida-x86_64.exe`, `leonida-x86_64.exe.sha256` and `Mendi-Leonida-v0.3.2-source.zip` from the
+   [v0.3.2 release](https://github.com/OnePlus5Elite/Mendi-Leonida-/releases/tag/v0.3.2).
+2. Extract the source ZIP to a folder, for example `C:\Leonida`. Create `d3d12\target\release\` in it and copy the
+   downloaded exe there as `leonida.exe`. The start script and the launcher look for that exact path; otherwise
+   they try to build the runtime from source instead.
+3. To check the download, run `Get-FileHash leonida-x86_64.exe -Algorithm SHA256` in PowerShell and compare it with
+   the `.sha256` file.
+4. On Windows 10, run `d3d12\Get-D3D12.cmd` once (or use **Force SM6.6 report** in the launcher). Double-click
+   `Launcher.bat` and press PLAY, or run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\play-d3d12.ps1 -Game "D:\path\to\your\package"
+   ```
+
+The launcher finds the game executable itself; the script only needs the folder that contains it. The first start
+still translates the game's shaders into a cache, and saves and caches stay under `%LOCALAPPDATA%\Leonida\d3d12`.
+This prebuilt exe is a plain release build: no diagnostics switches, no mimalloc and no DLSS. It has not been
+tested on a GPU by the maintainer.
 
 Useful switches of `scripts\play-d3d12.ps1` (the launcher's Settings page has the same):
 
