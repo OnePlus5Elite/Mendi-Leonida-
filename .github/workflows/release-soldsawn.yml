@@ -1,4 +1,4 @@
-name: Release NVIDIA 8GB v0.1 EXE
+name: Release soldsawn EXE
 
 on:
   workflow_dispatch:
@@ -9,22 +9,24 @@ on:
         type: string
         default: "v0.1"
       ref:
-        description: "Git ref with the NVIDIA 8 GB source"
+        description: "Git ref with the soldsawn source"
         required: true
         type: string
-        default: "nvidia-8gb-v0.1"
+        default: "soldsawn-v0.1"
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-nvidia-8gb-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}-${{ inputs.ref || '' }}
+  group: release-soldsawn-${{ github.event_name }}-${{ inputs.tag }}-${{ inputs.ref }}
   cancel-in-progress: false
 
 jobs:
   build-and-attach:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      ASSET_NAME: soldsawn-${{ inputs.tag }}.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,28 +41,28 @@ jobs:
           rustup default 1.98.1
           cargo build --release --locked --bin victory --target x86_64-pc-windows-msvc
           New-Item -ItemType Directory -Force -Path release | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/victory.exe release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe -Force
-          $hash = (Get-FileHash release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Mendi-Leonida-NVIDIA-8GB-v0.1.exe" | Set-Content -Path release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe.sha256 -Encoding utf8 -NoNewline
+          Copy-Item target/x86_64-pc-windows-msvc/release/victory.exe release/$env:ASSET_NAME -Force
+          $hash = (Get-FileHash release/$env:ASSET_NAME -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:ASSET_NAME" | Set-Content -Path "release/$env:ASSET_NAME.sha256" -Encoding utf8 -NoNewline
 
       - name: Attach the executable to the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           gh release view $env:TAG --repo $env:GH_REPO 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe.sha256 --repo $env:GH_REPO --clobber
+            gh release upload $env:TAG "release/$env:ASSET_NAME" "release/$env:ASSET_NAME.sha256" --repo $env:GH_REPO --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             $notes = @(
-              "AI-assisted NVIDIA 8 GB Wave32 build for $env:TAG.",
+              "AI-assisted soldsawn build for $env:TAG.",
               "",
-              "Put Mendi-Leonida-NVIDIA-8GB-v0.1.exe next to game_scarlett_master.exe and double-click it."
+              "Put $env:ASSET_NAME next to game_scarlett_master.exe and double-click it."
             ) -join "`n"
-            gh release create $env:TAG release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe release/Mendi-Leonida-NVIDIA-8GB-v0.1.exe.sha256 --repo $env:GH_REPO --verify-tag --title "NVIDIA 8 GB Wave32 - $env:TAG" --notes $notes
+            gh release create $env:TAG "release/$env:ASSET_NAME" "release/$env:ASSET_NAME.sha256" --repo $env:GH_REPO --verify-tag --title "soldsawn - $env:TAG" --notes $notes
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
