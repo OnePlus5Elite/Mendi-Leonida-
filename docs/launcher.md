@@ -8,10 +8,16 @@ generated gradient. It is not an official product.
 
 ## Starting it
 
-- Windows: double-click `Launcher.bat` at the repository root (it finds Python 3.12 or newer, like `Mods.bat`).
+- Windows: double-click `Leonida-v0.3.3-onefile.exe`, the only asset in the v0.3.3 release: it bundles its own runtime
+  and needs no Python or Rust install. It unpacks to a temporary folder on each start.
+- Windows from a checkout: double-click `Launcher.bat` at the repository root (it finds Python 3.12 or newer, like
+  `Mods.bat`), or `Play.bat` to install the prebuilt runtime first.
 - Linux: `python3 tools/leonida_launcher.py` (needs Tkinter: the `python3-tk` package).
 
-Standard library only (`tools/leonida_launcher.py`).
+The launcher itself is standard library only (`tools/leonida_launcher.py`). On first start it looks for your own game
+copy in Downloads, Desktop, Documents, Games, the home folder and the top of each drive, two levels down, and saves
+the only match. **Find automatically** repeats that search; **Browse ...** keeps a manual choice. When several copies
+are found, the Settings page lists them and none is chosen until you pick one.
 
 ## Pages
 
@@ -21,7 +27,8 @@ Standard library only (`tools/leonida_launcher.py`).
   own messages: Starting, Building the runtime, Preparing shaders, Running, Exited with code N (a guess from the text;
   the log is the truth). Only one thing runs at a time: while it runs PLAY is replaced by Stop, which, after a
   confirmation, ends the process and everything it started (`taskkill /T /F`; on Linux the process group).
-- **Settings**: the game folder (a picker, and a check that `game_scarlett_master.exe` is in it), the data folder
+- **Settings**: the game folder (**Find automatically**, **Browse ...**, a list of found copies and a check that
+  `game_scarlett_master.exe` is in it), the data folder
   (caches; empty = the script's default), the progress folder (saves, backups and the title's own settings; empty =
   keep them in the data folder), the mods folder, and the options of `play-d3d12.ps1`: DLSS (off is `-NoDlss`),
   `-RayTracing`, `-SmoothMotion`, shader preparation (off is `-NoPrecompile`), `-SeriesX`, `-Quality`, `-Resolution`
@@ -53,8 +60,8 @@ window. Unknown or mistyped keys are ignored.
 ## Tests
 
 `python -I tests/test_leonida_saves.py` does the same for the Saves page on fake save trees. `python -I tests/test_leonida_launcher.py` covers the parts without a window: reading and writing the settings, the
-command line each option produces (checked against the switch names in `scripts/play-d3d12.ps1`), the mod list and
-the newest-picture search. `python -I tests/test_launcher_serve.py` checks the HTML launcher's server, including that
+command line each option produces (checked against the switch names in `scripts/play-d3d12.ps1`), folder discovery
+with one, several and no copies, a manual path, the mod list and the newest-picture search. `python -I tests/test_launcher_serve.py` checks the HTML launcher's server, including that
 backups are written under the chosen progress folder.
 
 ## Saves: what the bytes are, and what is not edited

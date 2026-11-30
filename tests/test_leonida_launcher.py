@@ -8,10 +8,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import leonida_launcher as launcher  # noqa: E402
+import leonida_onefile as onefile  # noqa: E402
 
 
 def settings(**changes):
@@ -199,6 +201,80 @@ class ModsAndPicturesTests(unittest.TestCase):
             os.utime(new, (2000, 2000))
             self.assertEqual(launcher.newest_picture([tmp]), str(new))
             self.assertIsNone(launcher.newest_picture([os.path.join(tmp, "none")]))
+
+
+class DiscoveryTests(unittest.TestCase):
+    def make_copy(self, root, name):
+        folder = Path(root, name)
+        folder.mkdir(parents=True)
+        (folder / "MicrosoftGame.Config").write_text("", encoding="utf-8")
+        (folder / "game_scarlett_master.exe").write_bytes(b"")
+        return folder
+
+    def test_finds_one_copy_two_levels_down(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = self.make_copy(tmp, "Games/MyCopy")
+            self.assertEqual(launcher.detect_game_dirs([tmp]), [str(game)])
+
+    def test_reports_every_copy_instead_of_guessing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self.make_copy(tmp, "Games/First")
+            second = self.make_copy(tmp, "Games/Second")
+            self.assertEqual(launcher.detect_game_dirs([tmp]), [str(first), str(second)])
+
+    def test_a_folder_without_an_executable_is_not_a_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp, "Games/Empty")
+            folder.mkdir(parents=True)
+            (folder / "MicrosoftGame.Config").write_text("", encoding="utf-8")
+            self.assertEqual(launcher.detect_game_dirs([tmp]), [])
+
+    def test_autofill_saves_a_single_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = self.make_copy(tmp, "Game")
+            path = os.path.join(tmp, "launcher.json")
+            with mock.patch.object(launcher, "detect_game_dirs", return_value=[str(game)]):
+                got, found = launcher.autofill_game_dir(path)
+            self.assertEqual(got["game_dir"], str(game))
+            self.assertEqual(found, [str(game)])
+            self.assertEqual(launcher.load_settings(path)["game_dir"], str(game))
+
+    def test_autofill_keeps_a_manual_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "launcher.json")
+            manual = settings(game_dir="D:/Games/Manual")
+            launcher.save_settings(manual, path)
+            with mock.patch.object(launcher, "detect_game_dirs", return_value=["D:/Games/Found"]):
+                got, found = launcher.autofill_game_dir(path)
+            self.assertEqual(got["game_dir"], "D:/Games/Manual")
+            self.assertEqual(found, [])
+
+    def test_the_other_launchers_offer_the_same_choice(self):
+        html = (ROOT / "launcher" / "index.html").read_text(encoding="utf-8")
+        serve = (ROOT / "launcher" / "serve.py").read_text(encoding="utf-8")
+        script = (ROOT / "scripts" / "play-d3d12.ps1").read_text(encoding="utf-8")
+        onefilesource = (ROOT / "tools" / "leonida_onefile.py").read_text(encoding="utf-8")
+        self.assertIn("Find automatically", html)
+        self.assertIn('"detect-game"', html)
+        self.assertIn("def detect_game", serve)
+        self.assertIn("Find-GameDirs", script)
+        self.assertIn("Resolve-GameDir", script)
+        self.assertIn("LEONIDA_REPO", onefilesource)
+
+
+class OneFileTests(unittest.TestCase):
+    def test_base_dir_honours_the_repo_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"LEONIDA_REPO": tmp}):
+                self.assertEqual(onefile.base_dir(), tmp)
+
+    def test_bundled_runtime_is_installed_in_the_release_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "leonida-x86_64.exe")
+            source.write_bytes(b"MZ")
+            destination = onefile.install_runtime(tmp)
+            self.assertEqual(destination, str(Path(tmp, "d3d12", "target", "release", "leonida.exe")))
+            self.assertEqual(Path(destination).read_bytes(), b"MZ")
 
 
 if __name__ == "__main__":

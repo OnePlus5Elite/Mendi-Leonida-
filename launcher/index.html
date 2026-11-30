@@ -789,7 +789,12 @@ function control(f, s, off) {
     oninput: e => { S.settings[f.key] = e.target.value; softChange(); } });
   if (f.kind !== "path" && f.kind !== "file") return input;
   const v = verdictFor(f);
-  return [input, h("button", { class: "btn", type: "button", disabled: off, onclick: () => act("browse", { key: f.key }) }, icon("folder"), f.kind === "file" ? "Choose" : "Browse"),
+  const detect = f.key === "game_dir" ? h("button", { class: "btn", type: "button", disabled: off,
+    onclick: async () => { await act("detect-game", {}); } }, "Find automatically") : null;
+  const picks = f.key === "game_dir" && S.detected && S.detected.length
+    ? h("select", { "aria-label": "Copies found", onchange: e => { S.settings.game_dir = e.target.value; softChange(); } },
+      [h("option", { value: "" }, "Detected copies"), ...S.detected.map(p => h("option", { value: p }, p))]) : null;
+  return [input, detect, picks, h("button", { class: "btn", type: "button", disabled: off, onclick: () => act("browse", { key: f.key }) }, icon("folder"), f.kind === "file" ? "Choose" : "Browse"),
     v ? h("span", { class: "verdict", "data-state": v.state }, v.detail) : null];
 }
 function verdictFor(f) {

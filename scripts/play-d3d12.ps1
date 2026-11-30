@@ -1,7 +1,7 @@
 # Starts the title on Leonida's D3D12 runtime (d3d12/, from trustno1-coder/VIctory-NVIDIA) on Windows.
 # The Vulkan renderer stays scripts\play.ps1; Linux uses scripts\play-linux.sh (docs/linux.md).
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\play-d3d12.ps1 -Game <folder with game_scarlett_master.exe>
+#   powershell -ExecutionPolicy Bypass -File scripts\play-d3d12.ps1 [-Game <folder with game_scarlett_master.exe>]
 #
 # By default the game runs as on an Xbox Series X with a 2560x1440 output and its own dynamic resolution and temporal
 # upscaler: it renders between 1080 and 1440 lines by how long its frames take (-Lowest 1080); -SeriesS runs the
@@ -42,7 +42,7 @@
 # everything else to d3d12\scripts\play-nvidia.ps1:
 # -SeriesX, -Quality, -Adapter and -More pass through. Nothing goes online.
 param(
-    [Parameter(Mandatory = $true)][string]$Game,
+    [string]$Game = "",
     [string]$Data = (Join-Path $env:LOCALAPPDATA "Leonida\d3d12"),
     [string]$Saves = "",
     [switch]$SeriesX,
@@ -69,6 +69,65 @@ param(
     [switch]$ForceSM66,
     [switch]$DryRun
 )
+
+function Get-GameSearchRoots {
+    $home = $env:USERPROFILE
+    $roots = @()
+    if ($home) { $roots += @((Join-Path $home 'Downloads'), (Join-Path $home 'Desktop'), (Join-Path $home 'Documents'), (Join-Path $home 'Games'), $home) }
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+    foreach ($id in @('{374DE290-123F-4565-9164-39C4925E467B}', '{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}', '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}')) {
+        try {
+            $value = (Get-ItemProperty -LiteralPath $key -Name $id -ErrorAction Stop).$id
+            if ($value) { $roots += [Environment]::ExpandEnvironmentVariables($value) }
+        } catch { }
+    }
+    try { $roots += @(Get-PSDrive -PSProvider FileSystem -ErrorAction Stop | ForEach-Object { $_.Root }) } catch { }
+    return $roots
+}
+
+function Find-GameDirs {
+    param([int]$Depth = 2)
+    $roots = @(Get-GameSearchRoots)
+    $skip = @('windows', 'program files', 'program files (x86)', 'programdata', 'appdata', '$recycle.bin',
+              'system volume information', 'node_modules', '.git')
+    $found = [System.Collections.Generic.List[string]]::new()
+    $seen = @{}
+    function Visit([string]$Folder, [int]$Left) {
+        if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return }
+        $real = (Resolve-Path -LiteralPath $Folder).Path.ToLowerInvariant()
+        if ($seen.ContainsKey($real)) { return }
+        $seen[$real] = $true
+        if ((Test-Path -LiteralPath (Join-Path $Folder 'MicrosoftGame.Config') -PathType Leaf) -and (Find-GameExe -Folder $Folder)) {
+            $found.Add((Resolve-Path -LiteralPath $Folder).Path)
+            return
+        }
+        if ($Left -le 0) { return }
+        foreach ($child in Get-ChildItem -LiteralPath $Folder -Directory -Force -ErrorAction SilentlyContinue) {
+            $name = $child.Name.ToLowerInvariant()
+            if (($skip -contains $name) -or $name.StartsWith('.') -or $name.StartsWith('$')) { continue }
+            Visit $child.FullName ($Left - 1)
+        }
+    }
+    foreach ($root in $roots) { if (Test-Path -LiteralPath $root -PathType Container) { Visit $root $Depth } }
+    return $found
+}
+
+function Resolve-GameDir {
+    param([string]$Folder)
+    if ($Folder) {
+        if ((Test-Path -LiteralPath $Folder -PathType Container) -and
+            (Test-Path -LiteralPath (Join-Path $Folder 'MicrosoftGame.Config') -PathType Leaf)) { return $Folder }
+    }
+    $dirs = @(Find-GameDirs)
+    if ($dirs.Count -eq 1) {
+        Write-Host "game folder (auto) $($dirs[0])"
+        return $dirs[0]
+    }
+    if ($dirs.Count -gt 1) {
+        throw "More than one game copy was found; pass -Game one of: $($dirs -join ', ')"
+    }
+    throw "No game folder was found. Pass -Game the folder with MicrosoftGame.Config and the .rpf archives."
+}
 
 function Find-GameExe {
     param([Parameter(Mandatory)][string]$Folder)
@@ -98,6 +157,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $runtime = Join-Path $repo "d3d12"
 $exe = Join-Path $runtime "target\release\leonida.exe"
+$Game = Resolve-GameDir -Folder $Game
 $title = Find-GameExe -Folder $Game
 if (-not $title) { throw "No launch executable found under: $Game" }
 Write-Host "game           $title"

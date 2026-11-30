@@ -34,8 +34,12 @@ EXPECTED_EXE = "game_scarlett_master.exe"
 SKIP_EXE = ("unins000.exe", "setup.exe", "dxsetup.exe", "steam.exe", "vcredist*.exe", "dotnet*.exe",
             "crashreport*.exe", "crashhandler*.exe", "launcher*.exe", "uninstall*.exe",
             "epic*.exe", "galaxy*.exe", "unitycrashhandler*.exe")
+SKIP_DIRS = {"windows", "program files", "program files (x86)", "programdata", "appdata", "$recycle.bin",
+             "system volume information", "node_modules", ".git"}
+KNOWN_FOLDERS = ("{374DE290-123F-4565-9164-39C4925E467B}", "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}",
+                 "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")
 WINDOWS = os.name == "nt"
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.environ.get("LEONIDA_REPO") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Switches of scripts/play-d3d12.ps1 that the Settings page offers, with the value they have by default.
 RESOLUTIONS = ("", "2160", "1440", "1080", "720", "540", "480")
@@ -161,6 +165,116 @@ def game_exe_present(folder: str) -> bool:
 def game_exe_name(folder: str) -> str:
     path = game_exe(folder)
     return os.path.basename(path) if path else ""
+
+
+def known_folders() -> list[str]:
+    if not WINDOWS:
+        return []
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+    try:
+        shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    except OSError:
+        return []
+    get = shell32.SHGetKnownFolderPath
+    get.argtypes = [ctypes.c_char_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
+    get.restype = ctypes.c_long
+    free = ole32.CoTaskMemFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = None
+    found = []
+    for folder in KNOWN_FOLDERS:
+        path = ctypes.c_void_p()
+        result = get(uuid.UUID(folder).bytes_le, 0, None, ctypes.byref(path))
+        try:
+            if result == 0 and path.value:
+                found.append(ctypes.wstring_at(path.value))
+        finally:
+            free(path)
+    return found
+
+
+def discovery_roots() -> list[str]:
+    home = os.path.expanduser("~")
+    roots = [os.path.join(home, name) for name in ("Downloads", "Desktop", "Documents", "Games")]
+    roots += known_folders() + [home]
+    if WINDOWS:
+        import string
+        roots += [f"{letter}:\\" for letter in string.ascii_uppercase if os.path.isdir(f"{letter}:\\")]
+    else:
+        roots += ["/mnt", "/media", "/run/media", "/Volumes"]
+        import getpass
+        user = getpass.getuser()
+        if user and os.sep not in user and user not in (".", ".."):
+            roots += [os.path.join(root, user) for root in ("/media", "/run/media")]
+    seen: set[str] = set()
+    unique = []
+    for root in roots:
+        key = os.path.normcase(os.path.abspath(root))
+        if key not in seen:
+            seen.add(key)
+            unique.append(root)
+    return unique
+
+
+def detect_game_dirs(roots: list[str] | None = None, depth: int = 2) -> list[str]:
+    found: dict[str, str] = {}
+    visited: dict[str, int] = {}
+
+    def visit(folder: str, left: int) -> None:
+        real = os.path.normcase(os.path.realpath(folder))
+        previous = visited.get(real, -1)
+        if previous >= left:
+            return
+        visited[real] = left
+        try:
+            with os.scandir(folder) as entries:
+                rows = list(entries)
+        except OSError:
+            return
+        has_config = False
+        for entry in rows:
+            try:
+                if entry.name.lower() == "microsoftgame.config" and entry.is_file(follow_symlinks=False):
+                    has_config = True
+                    break
+            except OSError:
+                continue
+        if has_config and game_exe_present(folder):
+            found[real] = os.path.normpath(folder)
+            return
+        if left == 0:
+            return
+        for entry in rows:
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                name = entry.name.lower()
+                if name in SKIP_DIRS or name.startswith((".", "$")):
+                    continue
+                visit(entry.path, left - 1)
+            except OSError:
+                continue
+
+    for root in roots if roots is not None else discovery_roots():
+        if os.path.isdir(root):
+            visit(root, depth)
+    return list(found.values())
+
+
+def autofill_game_dir(path: str | None = None) -> tuple[dict, list[str]]:
+    settings = load_settings(path)
+    if settings["game_dir"].strip():
+        return settings, []
+    found = detect_game_dirs()
+    if len(found) == 1:
+        settings["game_dir"] = found[0]
+        try:
+            save_settings(settings, path)
+        except OSError:
+            pass
+    return settings, found
 
 
 def mods_dir_of(settings: dict) -> str:
@@ -434,9 +548,10 @@ def run_gui() -> int:
     class Launcher:
         PAGES = ("Play", "Settings", "Mods", "Saves", "Tools", "About")
 
-        def __init__(self, root):
+        def __init__(self, root, settings=None, detected=None):
             self.root = root
-            self.settings = load_settings()
+            self.settings = settings if settings is not None else load_settings()
+            self.detected_dirs = detected or []
             self.process: subprocess.Popen | None = None
             self.what = ""
             self.lines: queue.Queue = queue.Queue()
@@ -604,7 +719,7 @@ def run_gui() -> int:
             if self.process is not None:
                 self.hint_var.set("")
             elif not game_exe_present(self.settings["game_dir"]):
-                self.hint_var.set("Choose your game folder in Settings")
+                self.hint_var.set("Find your game folder automatically or choose it in Settings")
             else:
                 self.hint_var.set(self.settings["game_dir"])
 
@@ -624,7 +739,7 @@ def run_gui() -> int:
             self.collect_settings()
             if not game_exe_present(self.settings["game_dir"]):
                 messagebox.showwarning("Game folder", "No launch executable was found in the game folder.\n"
-                                       "Choose the folder of your own copy in Settings.")
+                                       "Use Find automatically or choose the folder in Settings.")
                 self.show("Settings")
                 return
             try:
@@ -701,13 +816,16 @@ def run_gui() -> int:
             self.root.destroy()
 
         # ---- Settings
-        def folder_row(self, parent, row, title, key, note):
+        def folder_row(self, parent, row, title, key, note, extra=None):
             ttk.Label(parent, text=title).grid(row=row, column=0, sticky="w", pady=(10, 0))
             var = tk.StringVar(value=self.settings[key])
             self.vars[key] = var
             ttk.Entry(parent, textvariable=var).grid(row=row, column=1, sticky="ew", padx=8, pady=(10, 0))
             ttk.Button(parent, text="Browse ...",
                        command=lambda: self.browse(var)).grid(row=row, column=2, pady=(10, 0))
+            if extra:
+                ttk.Button(parent, text=extra[0], command=extra[1]).grid(row=row, column=3, padx=(8, 0),
+                                                                          pady=(10, 0))
             ttk.Label(parent, text=note, style="Muted.TLabel", wraplength=640).grid(
                 row=row + 1, column=1, sticky="w", padx=8)
 
@@ -717,10 +835,18 @@ def run_gui() -> int:
             inner = ttk.Frame(page, padding=(28, 22))
             inner.grid(row=0, column=0, sticky="nsew")
             inner.columnconfigure(1, weight=1)
-            ttk.Label(inner, text="Settings", font=("Segoe UI", 20, "bold")).grid(row=0, column=0, columnspan=3,
-                                                                                    sticky="w")
+            inner.columnconfigure(3, weight=0)
+            ttk.Label(inner, text="Settings", font=("Segoe UI", 20, "bold")).grid(row=0, column=0, columnspan=4,
+                                                                                     sticky="w")
             self.folder_row(inner, 1, "Game folder", "game_dir",
-                            "The folder of your own copy; its launch executable is found automatically.")
+                            "Your own copy is found on this PC; Browse ... picks another folder.",
+                            extra=("Find automatically", self.find_game))
+            self.detected_combo = ttk.Combobox(inner, state="readonly", width=48, values=self.detected_dirs)
+            self.detected_combo.grid(row=2, column=3, sticky="w", padx=(8, 0))
+            if self.detected_dirs:
+                self.detected_combo.current(0)
+            self.detected_combo.bind("<<ComboboxSelected>>",
+                                     lambda *_: self.vars["game_dir"].set(self.detected_combo.get()))
             self.game_check = tk.StringVar()
             ttk.Label(inner, textvariable=self.game_check).grid(row=3, column=1, sticky="w", padx=8)
             self.vars["game_dir"].trace_add("write", lambda *_: self.check_game())
@@ -769,6 +895,20 @@ def run_gui() -> int:
             chosen = filedialog.askdirectory(initialdir=var.get() or os.path.expanduser("~"))
             if chosen:
                 var.set(os.path.normpath(chosen))
+
+        def find_game(self):
+            self.detected_dirs = detect_game_dirs()
+            self.detected_combo.configure(values=self.detected_dirs)
+            if not self.detected_dirs:
+                messagebox.showinfo("Game folder", "No copy was found automatically. Use Browse ... to choose it.")
+                return
+            self.detected_combo.current(0)
+            if len(self.detected_dirs) == 1:
+                self.vars["game_dir"].set(self.detected_dirs[0])
+                self.save()
+                messagebox.showinfo("Game folder", "Found " + self.detected_dirs[0])
+            else:
+                messagebox.showinfo("Game folder", f"Found {len(self.detected_dirs)} copies; choose one here.")
 
         def check_game(self):
             folder = self.vars["game_dir"].get().strip()
@@ -1114,8 +1254,9 @@ def run_gui() -> int:
             ttk.Label(inner, text="About", font=("Segoe UI", 20, "bold")).pack(anchor="w")
             ttk.Label(inner, text=ABOUT, wraplength=760, justify="left").pack(anchor="w", pady=(14, 0))
 
+    settings, detected = autofill_game_dir()
     root = tk.Tk()
-    Launcher(root)
+    Launcher(root, settings, detected)
     root.mainloop()
     return 0
 
@@ -1125,5 +1266,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(errors="replace")
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="replace")
     raise SystemExit(main())

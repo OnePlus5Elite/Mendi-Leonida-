@@ -182,6 +182,7 @@ class Launcher:
         self._log_handle = None
         self.listeners: list[queue.Queue] = []
         self.capture_paths: list[str] = []
+        self.detected: list[str] = []
         self.version = repo_version(repo)
         self.package = package_version(repo)
         self.last_seen = time.monotonic()
@@ -332,7 +333,7 @@ class Launcher:
         return {
             "sample": False, "can_run": self.can_run, "platform": "windows" if core.WINDOWS else "linux",
             "version": self.version, "package": self.package, "settings": settings, "checks": self.checks(settings),
-            "command": command,
+            "command": command, "detected": self.detected,
             "mods": [{"folder": m["folder"], "name": m["name"], "enabled": m["enabled"], "swaps": m["swaps"]}
                      for m in mods],
             "mod_errors": errors, "mods_dir": mods_dir, "saves": self.saves(settings), "captures": captures,
@@ -498,6 +499,18 @@ class Launcher:
         except (OSError, saves.SaveError) as err:
             return str(err)
         return f"Backed up to {path}"
+
+    def detect_game(self) -> tuple[str, list[str]]:
+        found = core.detect_game_dirs()
+        self.detected = found
+        if not found:
+            return "No copy was found automatically. Use Browse to choose it.", found
+        if len(found) == 1:
+            settings = self.settings()
+            settings["game_dir"] = found[0]
+            core.save_settings(settings, self.settings_path)
+            return "Found " + found[0], found
+        return f"Found {len(found)} copies; choose one under Game folder.", found
 
     def browse(self, key: object) -> tuple[str, str]:
         """A folder picker for one of the folder settings, or a file picker for the background picture.
@@ -730,10 +743,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 settings = launcher.settings()
                 settings[body["key"]] = chosen
                 core.save_settings(settings, launcher.settings_path)
+        elif path == "/api/detect-game":
+            message, found = launcher.detect_game()
         else:
             self._refuse(404, "Nothing here.")
             return
-        self._json(200, {"message": message, "state": launcher.state()})
+        self._json(200, {"message": message, "state": launcher.state(), "found": found if path == "/api/detect-game" else []})
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -782,7 +797,9 @@ def main() -> int:
                     help="do not fetch the key art when there is no background picture yet")
     a = ap.parse_args()
 
+    settings, detected = core.autofill_game_dir(a.settings)
     launcher = Launcher(settings_path=a.settings, can_run=not a.no_run, repo=os.path.abspath(a.repo))
+    launcher.detected = detected
     handler = type("LauncherHandler", (Handler,), {"launcher": launcher, "token": secrets.token_urlsafe(24)})
     try:
         server = Server(("127.0.0.1", a.port), handler)

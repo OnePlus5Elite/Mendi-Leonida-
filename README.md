@@ -102,7 +102,18 @@ The first start builds the runtime (a few minutes) and translates every shader o
 game starts (longer the first time, seconds after). The caches and your saves are kept under
 `%LOCALAPPDATA%\Leonida\d3d12` (`-Data` picks another folder).
 
-### Using the prebuilt v0.3.2 release (no Rust build)
+### Using the v0.3.3 one-file release (no Python or Rust)
+
+The [v0.3.3 release](https://github.com/OnePlus5Elite/Mendi-Leonida-/releases/tag/v0.3.3) contains exactly one asset,
+`Leonida-v0.3.3-onefile.exe`: download that one file and double-click it. It opens the launcher, installs its own
+runtime and needs no Python or Rust install. The first start takes a few seconds while it unpacks itself to a
+temporary folder. Your own game copy is found in Downloads, Desktop, Documents, Games, your home folder or the top
+of each drive, two levels down. **Settings → Game folder** has **Find automatically** and **Browse ...**; if several
+copies are found, choose one from the list. Then press PLAY.
+
+The source ZIP and the other prebuilt archives stay in the
+[v0.3.2 release](https://github.com/OnePlus5Elite/Mendi-Leonida-/releases/tag/v0.3.2). Its older three-file method
+also works:
 
 1. Download `leonida-x86_64.exe`, `leonida-x86_64.exe.sha256` and `Mendi-Leonida-v0.3.2-source.zip` from the
    [v0.3.2 release](https://github.com/OnePlus5Elite/Mendi-Leonida-/releases/tag/v0.3.2).
@@ -119,10 +130,10 @@ game starts (longer the first time, seconds after). The caches and your saves ar
    powershell -ExecutionPolicy Bypass -File scripts\play-d3d12.ps1 -Game "D:\path\to\your\package"
    ```
 
-The launcher finds the game executable itself; the script only needs the folder that contains it. The first start
-still translates the game's shaders into a cache, and saves and caches stay under `%LOCALAPPDATA%\Leonida\d3d12`.
-This prebuilt exe is a plain release build: no diagnostics switches, no mimalloc and no DLSS. It has not been
-tested on a GPU by the maintainer.
+The launcher finds the game executable itself; `play-d3d12.ps1` also finds the folder when `-Game` is left out. The
+first start still translates the game's shaders into a cache, and saves and caches stay under
+`%LOCALAPPDATA%\Leonida\d3d12`. This prebuilt exe is a plain release build: no diagnostics switches, no mimalloc and
+no DLSS. It has not been tested on a GPU by the maintainer.
 
 Useful switches of `scripts\play-d3d12.ps1` (the launcher's Settings page has the same):
 
