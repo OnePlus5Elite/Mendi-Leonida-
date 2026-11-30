@@ -261,6 +261,13 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("Resolve-GameDir", script)
         self.assertIn("LEONIDA_REPO", onefilesource)
 
+    def test_pyinstaller_analyses_the_dynamically_loaded_launcher(self):
+        workflow = (ROOT / ".github" / "workflows" / "onefile-exe.yml").read_text(encoding="utf-8")
+        self.assertIn("--paths tools", workflow)
+        self.assertIn("--hidden-import leonida_launcher", workflow)
+        self.assertIn("--hidden-import json", workflow)
+        self.assertIn("--hidden-import tkinter", workflow)
+
 
 class OneFileTests(unittest.TestCase):
     def test_base_dir_honours_the_repo_override(self):
