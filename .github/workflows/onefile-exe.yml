@@ -1,0 +1,71 @@
+name: One-file launcher EXE
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload the one-file exe to
+        required: true
+        default: v0.3.3
+      runtime-tag:
+        description: Release tag holding leonida-x86_64.exe
+        required: true
+        default: v0.3.2
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+      RUNTIME_TAG: ${{ inputs['runtime-tag'] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check the checkout for game data
+        shell: pwsh
+        run: |
+          python -I scripts/check_no_game_data.py
+          python -m compileall -q tools scripts
+      - name: Download the release runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path download | Out-Null
+          gh release download $env:RUNTIME_TAG --repo $env:GITHUB_REPOSITORY --pattern leonida-x86_64.exe --dir download --clobber
+          if (-not (Test-Path -LiteralPath (Join-Path 'download' 'leonida-x86_64.exe'))) { throw 'release runtime missing' }
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stage the one-file tree
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "leonida-onefile"
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          foreach ($name in @('tools', 'scripts', 'launcher', 'assets', 'game', 'mods')) {
+            if (Test-Path -LiteralPath $name) { Copy-Item -LiteralPath $name -Destination $stage -Recurse -Force }
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'd3d12\scripts') | Out-Null
+          Copy-Item -Path 'd3d12\scripts\*' -Destination (Join-Path $stage 'd3d12\scripts') -Recurse -Force
+          Copy-Item -LiteralPath (Join-Path 'download' 'leonida-x86_64.exe') -Destination (Join-Path $stage 'leonida-x86_64.exe') -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'd3d12\target\release') | Out-Null
+          Copy-Item -LiteralPath (Join-Path 'download' 'leonida-x86_64.exe') -Destination (Join-Path $stage 'd3d12\target\release\leonida.exe') -Force
+          Write-Output "STAGE_PATH=$stage" >> $env:GITHUB_ENV
+      - name: Install PyInstaller
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check pyinstaller==6.15.0
+      - name: Build the one-file exe
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Leonida-$env:TAG-onefile" --add-data "$env:STAGE_PATH;." tools/leonida_onefile.py
+      - name: Upload only the one-file exe
+        shell: pwsh
+        run: |
+          $file = "dist/Leonida-$env:TAG-onefile.exe"
+          if (-not (Test-Path -LiteralPath $file)) { throw "$file was not built" }
+          Get-FileHash -LiteralPath $file -Algorithm SHA256
+          gh release upload $env:TAG $file --repo $env:GITHUB_REPOSITORY --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
