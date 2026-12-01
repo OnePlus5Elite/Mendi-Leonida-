@@ -80,6 +80,8 @@ def ci_rules(root):
 
 
 STDLIB_STEP = "Tests (standard library only, no game data)"
+RUNNER_COMMAND = "rust_tools/target/release/run-standalone-tests.exe -j 2"
+PYTHON_RUNNER_COMMAND = "python -I scripts/run_standalone_tests.py -j 2"
 
 
 def step_script(root, step_name):
@@ -765,7 +767,7 @@ class StdlibLoopTest(unittest.TestCase):
             # On a runner a missing bash would turn this check into a silent skip.
             self.assertFalse(os.environ.get("GITHUB_ACTIONS"), "no bash found on the CI runner")
             self.skipTest("needs bash (Git for Windows on Windows)")
-        script = step_script(ROOT, STDLIB_STEP)
+        script = step_script(ROOT, STDLIB_STEP).replace(RUNNER_COMMAND, PYTHON_RUNNER_COMMAND)
         markers = ci_rules(ROOT)[0]
         failing = "import sys\nif __name__ == \"__main__\":\n    sys.exit(1)\n"
         passing = "import sys\nif __name__ == \"__main__\":\n    sys.exit(0)\n"
@@ -811,7 +813,7 @@ class StdlibLoopTest(unittest.TestCase):
 
     def test_step_script_reads_the_check_loop(self):
         script = step_script(ROOT, STDLIB_STEP)
-        self.assertIn('python -I scripts/run_standalone_tests.py -j 2', script)
+        self.assertIn(RUNNER_COMMAND, script)
         self.assertIn("-name 'test_*.py'", script)
 
 
