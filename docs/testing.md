@@ -147,9 +147,16 @@ python -I scripts/smoke.py --json
 # Also available through the unified developer entry point
 python -I scripts/dev.py smoke --quick
 
-# Rust port of the entry point (after building rust_tools)
+# Rust ports of the entry points (after building rust_tools)
+cargo build --release --locked --manifest-path rust_tools/Cargo.toml --bin dev --bin smoke
 rust_tools/target/release/dev smoke --quick
+rust_tools/target/release/smoke --prereqs-only
+rust_tools/target/release/smoke --quick
+rust_tools/target/release/smoke --json
 ```
+
+The Rust smoke port keeps the same checks and JSON schema. It uses the Rust `check-no-game-data` binary when it
+sits next to it, and falls back to the Python checker otherwise.
 
 Exit codes:
 - `0`: all requested synthetic checks passed.

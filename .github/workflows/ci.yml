@@ -87,8 +87,8 @@ jobs:
           dotnet-version: "8.0.x"
           cache: true
           cache-dependency-path: "**/packages.lock.json"
-      - name: Build the Rust test runner
-        run: cargo build --release --locked --manifest-path rust_tools/Cargo.toml --bin run-standalone-tests
+      - name: Build the Rust tools
+        run: cargo build --release --locked --manifest-path rust_tools/Cargo.toml
       - name: Python tools compile
         run: python -m compileall -q make_game.py tools tests
       - name: make_game.py help

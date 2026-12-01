@@ -19,6 +19,10 @@ path = "src/bin/run_standalone_tests.rs"
 name = "dev"
 path = "src/bin/dev.rs"
 
+[[bin]]
+name = "smoke"
+path = "src/bin/smoke.rs"
+
 [dependencies]
 bzip2 = "0.4"
 ctrlc = "3"
