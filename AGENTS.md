@@ -15,6 +15,8 @@ loader that maps the game's executable and resolves its imports to shims. Nothin
 - The notes under `docs/` record measured formats, indexed by [docs/README.md](docs/README.md); `docs/design.md` is the one quoted most.
 - `scripts/` holds the GPU/Wine test runners (`run_gpu_tests.py`, `run_wine_tests.py`), the translator suite runner
   `run_semantic_tests.py`, `check_no_game_data.py` (see the first hard rule below) and PowerShell build helpers.
+- `rust_tools/` holds the Rust ports that replace the first Python entrypoints: `check-no-game-data`, `viewer-serve`,
+  `run-standalone-tests` and `dev`. Build them with `cargo build --release --locked --manifest-path rust_tools/Cargo.toml`.
 - `viewer/` is the map viewer: `index.html` plus `serve.py`, a local-only server for the exported world.
 - `third_party/` holds the `rpf9-explorer` submodule (`tools/rpf9dump` needs `git submodule update --init`), the vendored `xtaskqueue` the `xgameruntime` shim links and the vendored `bcpack-rs` rANS decoder of the BCPack calibration tools.
 - `game/xbox-1.0.2.1.json` is the per-file size and SHA-256 manifest of the Xbox package — hashes only, no game content.
@@ -25,8 +27,8 @@ loader that maps the game's executable and resolves its imports to shims. Nothin
 - **No game data, ever**: no archives, executables, carved files, shaders in any form (DXBC, FSSM, disassembly,
   SPIR-V), textures, audio, or logs and reports that quote them, in commits, issues, pull requests or test
   fixtures. A test that needs a shader builds its input by hand or reads it from the user's work folder.
-  `python -I scripts/check_no_game_data.py <path> ...` reads the first bytes of the files you name, so it catches a
-  renamed file the extension check in CI misses.
+  `rust_tools/target/release/check-no-game-data <path> ...` reads the first bytes of the files you name, so it
+  catches a renamed file the extension check in CI misses.
 - **No keys, decryption or protection workarounds.** If a format turns out to be encrypted, write that down in
   `docs/design.md` and stop there.
 - **Nothing online**: no Xbox Live or Rockstar services or domains.

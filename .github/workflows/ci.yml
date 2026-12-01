@@ -87,6 +87,8 @@ jobs:
           dotnet-version: "8.0.x"
           cache: true
           cache-dependency-path: "**/packages.lock.json"
+      - name: Build the Rust test runner
+        run: cargo build --release --locked --manifest-path rust_tools/Cargo.toml --bin run-standalone-tests
       - name: Python tools compile
         run: python -m compileall -q make_game.py tools tests
       - name: make_game.py help
@@ -101,7 +103,7 @@ jobs:
               continue
             fi
             printf '%s\n' "$t"
-          done < <(find tests -path 'tests/semantic' -prune -o -type f -name 'test_*.py' -print | LC_ALL=C sort) | python -I scripts/run_standalone_tests.py -j 2
+          done < <(find tests -path 'tests/semantic' -prune -o -type f -name 'test_*.py' -print | LC_ALL=C sort) | rust_tools/target/release/run-standalone-tests.exe -j 2
       - name: Build rpf9dump
         run: dotnet build tools/rpf9dump/rpf9dump.csproj -c Release
       - name: Test TTPF export retry

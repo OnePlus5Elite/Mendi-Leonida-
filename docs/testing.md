@@ -146,6 +146,9 @@ python -I scripts/smoke.py --json
 
 # Also available through the unified developer entry point
 python -I scripts/dev.py smoke --quick
+
+# Rust port of the entry point (after building rust_tools)
+rust_tools/target/release/dev smoke --quick
 ```
 
 Exit codes:

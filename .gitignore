@@ -30,6 +30,8 @@ build/
 build-*/
 target/
 bin/
+!rust_tools/src/bin/
+!rust_tools/src/bin/*.rs
 obj/
 __pycache__/
 .pytest_cache/

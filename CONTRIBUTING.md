@@ -97,7 +97,7 @@ How maintainers review and merge pull requests.
 - It is claimed in [the coordination issue][claims] by the pull request's author.
 - One topic, not a duplicate of another open pull request. If two fix the same thing, the better one wins.
 - A new test that fails on `main` and passes with the pull request.
-- No game data: `python -I scripts/check_no_game_data.py <files>`.
+- No game data: build `rust_tools` and run `rust_tools/target/release/check-no-game-data <files>`.
 
 **Test it yourself**
 

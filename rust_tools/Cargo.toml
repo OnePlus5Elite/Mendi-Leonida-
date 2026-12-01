@@ -1,0 +1,29 @@
+[package]
+name = "leonida-rust-tools"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "check-no-game-data"
+path = "src/bin/check_no_game_data.rs"
+
+[[bin]]
+name = "viewer-serve"
+path = "src/bin/viewer_serve.rs"
+
+[[bin]]
+name = "run-standalone-tests"
+path = "src/bin/run_standalone_tests.rs"
+
+[[bin]]
+name = "dev"
+path = "src/bin/dev.rs"
+
+[dependencies]
+bzip2 = "0.4"
+ctrlc = "3"
+flate2 = "1"
+serde_json = "1"
+tar = "0.4"
+xz2 = "0.1"
+zip = { version = "=0.6.6", default-features = false, features = ["deflate"] }

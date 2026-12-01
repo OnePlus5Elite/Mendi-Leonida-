@@ -8,6 +8,11 @@ python -I scripts/dev.py discover
 python -I scripts/dev.py discover --json
 ```
 
+A Rust port with the same commands lives in `rust_tools`; build it with
+`cargo build --release --locked --manifest-path rust_tools/Cargo.toml --bin dev`
+and replace `python -I scripts/dev.py` with `rust_tools/target/release/dev`
+(`.exe` on Windows). The examples below keep the Python reference.
+
 From another directory, pass the path to `scripts/dev.py`, quoting it if needed.
 The inventory always describes the checkout containing that script.
 
