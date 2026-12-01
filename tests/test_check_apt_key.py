@@ -5,7 +5,8 @@
 GnuPG is stood in for by a small Python program that prints the `--with-colons` listing written in each test's "key
 file", so the tests run anywhere without a real key or gpg: the one key, another key, two primary keys, a primary key
 with subkeys, a file gpg can't read. The workflows are read as text: every `.key`/`.gpg`/`.asc` URL they fetch must go
-to a temporary file that `scripts/check_apt_key.py` checks before anything installs it. Standard library only.
+to a temporary file that `scripts/check_apt_key.py` (or the Rust port `check-apt-key`) checks before anything
+installs it. Standard library only.
 """
 import os
 import re
@@ -20,6 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import check_apt_key  # noqa: E402
 
 SCRIPT = os.path.join(ROOT, "scripts", "check_apt_key.py")
+RUST = os.path.join(ROOT, "rust_tools", "target", "release",
+                    "check-apt-key.exe" if os.name == "nt" else "check-apt-key")
 WINEHQ = "D43F640145369C51D786DDEA76F1A20FF987672F"
 LLVM = "6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
 
@@ -162,8 +165,65 @@ class CommandLine(unittest.TestCase):
         self.assertIn("no such key file", result.stderr)
 
 
+class RustCommandLine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not os.path.isfile(RUST):
+            raise unittest.SkipTest("rust_tools/target/release/check-apt-key is not built")
+
+    def run_rust(self, *args, env=None):
+        return subprocess.run([RUST, *args], capture_output=True, text=True, env=env)
+
+    def test_help_prints_usage_and_exits_zero(self):
+        for flag in ("-h", "--help"):
+            with self.subTest(flag=flag):
+                result = self.run_rust(flag)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("KEYFILE FINGERPRINT", result.stdout)
+                self.assertEqual(result.stderr, "")
+
+    def test_usage_errors(self):
+        self.assertEqual(self.run_rust().returncode, 2)
+        self.assertEqual(self.run_rust(__file__, "not-a-fingerprint").returncode, 2)
+
+    def test_missing_file(self):
+        result = self.run_rust(os.path.join(ROOT, "no-such.key"), WINEHQ)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no such key file", result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "the stand-in gpg is a POSIX executable")
+    def test_the_pinned_key_passes_with_a_stand_in_gpg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpg = os.path.join(tmp, "gpg")
+            with open(gpg, "w", encoding="utf-8", newline="\n") as f:
+                f.write("#!/usr/bin/env python3\n" + FAKE_GPG)
+            os.chmod(gpg, 0o755)
+            key = os.path.join(tmp, "key.asc")
+            with open(key, "w", encoding="utf-8", newline="\n") as f:
+                f.write(listing((WINEHQ, [])))
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get("PATH", ""))
+            result = self.run_rust(key, WINEHQ, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"{key}: key {WINEHQ}\n")
+
+    @unittest.skipIf(os.name == "nt", "the stand-in gpg is a POSIX executable")
+    def test_another_key_fails_with_a_stand_in_gpg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpg = os.path.join(tmp, "gpg")
+            with open(gpg, "w", encoding="utf-8", newline="\n") as f:
+                f.write("#!/usr/bin/env python3\n" + FAKE_GPG)
+            os.chmod(gpg, 0o755)
+            key = os.path.join(tmp, "key.asc")
+            with open(key, "w", encoding="utf-8", newline="\n") as f:
+                f.write(listing((LLVM, [])))
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get("PATH", ""))
+            result = self.run_rust(key, WINEHQ, env=env)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"is key {LLVM}, expected {WINEHQ}", result.stderr)
+
+
 class Workflows(unittest.TestCase):
-    """Every apt key a workflow downloads is checked by check_apt_key.py before it is installed."""
+    """Every apt key a workflow downloads is checked by check_apt_key.py or check-apt-key before it is installed."""
 
     KEY_URL = re.compile(r"https://\S+?\.(?:key|gpg|asc)\b")
 
@@ -184,8 +244,12 @@ class Workflows(unittest.TestCase):
                     self.assertNotIn("|", line.split("#")[0], f"{where} pipes a key straight into a command")
                     self.assertNotRegex(line, r"/etc/apt|/usr/share/keyrings", f"{where} downloads into apt's keyrings")
                     following = "\n".join(lines[n + 1:n + 4])
-                    self.assertRegex(following, r"scripts/check_apt_key\.py \"?\$\w+\"? [0-9A-F]{40}\b",
-                                     f"{where}: the key isn't checked by scripts/check_apt_key.py right after")
+                    self.assertRegex(
+                        following,
+                        r"(?:python3 -I scripts/check_apt_key\.py|rust_tools/target/release/check-apt-key(?:\.exe)?) "
+                        r"\"?\$\w+\"? [0-9A-F]{40}\b",
+                        f"{where}: the key isn't checked by check_apt_key.py or check-apt-key right after",
+                    )
         self.assertGreaterEqual(fetched, 2, "expected the WineHQ and apt.llvm.org key downloads")
 
 

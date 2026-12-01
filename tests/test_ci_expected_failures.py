@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
+RUST = ROOT / "rust_tools" / "target" / "release" / (
+    "ci-expected-failures.exe" if os.name == "nt" else "ci-expected-failures"
+)
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
@@ -114,6 +118,88 @@ class Main(unittest.TestCase):
                 self.assertEqual(cef.main([str(path), "x"]), 2)
         self.assertEqual(err.getvalue().count("\n"), 1)
         self.assertIn("'x'", err.getvalue())
+
+
+class RustCommandLine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not RUST.is_file():
+            raise unittest.SkipTest("rust_tools/target/release/ci-expected-failures is not built")
+
+    def run_rust(self, failed, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "failed.txt"
+            if isinstance(failed, bytes):
+                path.write_bytes(failed)
+            else:
+                path.write_text(failed, encoding="utf-8")
+            return subprocess.run(
+                [str(RUST), str(path), *args],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=10,
+            )
+
+    def test_clean_run_passes(self):
+        result = self.run_rust("", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "\n")
+
+    def test_only_expected_failures_pass_with_a_warning(self):
+        result = self.run_rust("ps_ssharp\n", "1", "ps_ssharp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "::warning::ps_ssharp failed, as expected until its fix is merged\n",
+        )
+
+    def test_unexpected_failure_fails(self):
+        result = self.run_rust("ps_ssharp\ncs_lds\n", "1", "ps_ssharp")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::cs_lds failed", result.stdout)
+
+    def test_a_utf8_bom_is_not_part_of_the_first_failure_name(self):
+        self.assertEqual(self.run_rust("\ufeffknown\n", "8", "known").returncode, 0)
+
+    def test_an_expected_argument_can_hold_several_names(self):
+        self.assertEqual(self.run_rust("a\nb\n", "8", " a  b\n").returncode, 0)
+        self.assertEqual(self.run_rust("a\nb\n", "8", "").returncode, 1)
+
+    def test_interrupted_run_cannot_pass_on_a_partial_failure_list(self):
+        result = self.run_rust("known\n", "-15", "known", "not_run")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abnormal test runner exit -15", result.stdout)
+        self.assertNotIn("not_run passed", result.stdout)
+
+    def test_help_prints_the_usage_and_succeeds(self):
+        result = subprocess.run([str(RUST), "--help"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FAILED_LIST EXIT_STATUS", result.stdout)
+
+    def test_an_invalid_utf8_list_is_one_input_error(self):
+        result = self.run_rust(b"\xffknown\n", "8")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.count("\n"), 1)
+        self.assertIn("failed.txt", result.stderr)
+        self.assertIn("utf-8", result.stderr.lower())
+
+    def test_a_non_integer_status_is_one_error_line(self):
+        result = self.run_rust("a\n", "x")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.count("\n"), 1)
+        self.assertIn("'x'", result.stderr)
+
+    def test_a_list_that_cannot_be_read_is_one_error_line(self):
+        result = subprocess.run(
+            [str(RUST), "/no/such/failed.txt", "8"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.count("\n"), 1)
+        self.assertIn("/no/such/failed.txt", result.stderr)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,14 @@ path = "src/bin/dev.rs"
 name = "smoke"
 path = "src/bin/smoke.rs"
 
+[[bin]]
+name = "ci-expected-failures"
+path = "src/bin/ci_expected_failures.rs"
+
+[[bin]]
+name = "check-apt-key"
+path = "src/bin/check_apt_key.rs"
+
 [dependencies]
 bzip2 = "0.4"
 ctrlc = "3"

@@ -16,7 +16,7 @@ loader that maps the game's executable and resolves its imports to shims. Nothin
 - `scripts/` holds the GPU/Wine test runners (`run_gpu_tests.py`, `run_wine_tests.py`), the translator suite runner
   `run_semantic_tests.py`, `check_no_game_data.py` (see the first hard rule below) and PowerShell build helpers.
 - `rust_tools/` holds the Rust ports that replace the first Python entrypoints: `check-no-game-data`, `viewer-serve`,
-  `run-standalone-tests`, `dev` and `smoke`. Build them with
+  `run-standalone-tests`, `dev`, `smoke`, `ci-expected-failures` and `check-apt-key`. Build them with
   `cargo build --release --locked --manifest-path rust_tools/Cargo.toml`.
 - `viewer/` is the map viewer: `index.html` plus `serve.py`, a local-only server for the exported world.
 - `third_party/` holds the `rpf9-explorer` submodule (`tools/rpf9dump` needs `git submodule update --init`), the vendored `xtaskqueue` the `xgameruntime` shim links and the vendored `bcpack-rs` rANS decoder of the BCPack calibration tools.
